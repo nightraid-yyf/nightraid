@@ -97,6 +97,9 @@ A ComfyUI-style canvas for authoring and running agent, team, and workflow graph
 
 检查器底部会显示当前实际目录。删除或移动这些文件即等同于删除对应定义。
 
+需要换位置时,在插件那一行的 `config` 里设置 `dataDir`(例如指向仓库内的一个目录,
+便于随代码一起提交),修改后插件会重新加载并使用新目录。
+
 删除一个仍被引用的 agent / team 时,画布会先提示引用数量并二次确认;
 直接调用接口则会被拒绝(需要显式 `force=1`),避免悄悄留下断掉的图。
 
