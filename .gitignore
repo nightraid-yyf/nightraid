@@ -1,0 +1,35 @@
+# 通用
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+.env
+.env.*
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# Go
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Node
+node_modules/
+.next/
+out/
+
+# 本地数据(工具运行产物不入库)
+data/
+*.sqlite
+*.db
