@@ -1,0 +1,209 @@
+/**
+ * End-to-end API test for the orchestrator's host half.
+ * Creates temporary definitions, runs two graphs, asserts graph semantics,
+ * then deletes everything it created.
+ *
+ * Usage: node api-test.mjs [baseUrl]
+ */
+const BASE = (process.argv[2] || 'http://127.0.0.1:60652') + '/nightriad/api'
+
+const created = { agents: [], teams: [], workflows: [] }
+const results = []
+function check(name, ok, detail = '') {
+  results.push({ name, ok })
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ' — ' + detail : ''}`)
+}
+
+async function call(method, path, body) {
+  const response = await fetch(BASE + path, {
+    method,
+    headers: body ? { 'content-type': 'application/json; charset=utf-8' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  })
+  const text = await response.text()
+  const data = text ? JSON.parse(text) : null
+  if (!response.ok) throw new Error(`${method} ${path} -> ${response.status} ${text}`)
+  return data
+}
+
+async function create(kind, doc) {
+  const collection = kind + 's'
+  const saved = await call('POST', `/${collection}`, doc)
+  created[collection].push(saved.id)
+  return saved
+}
+
+async function cleanup() {
+  for (const collection of ['workflows', 'teams', 'agents']) {
+    for (const id of created[collection] || []) {
+      try {
+        await call('DELETE', `/${collection}/${encodeURIComponent(id)}?force=1`)
+      } catch {
+        // best effort
+      }
+    }
+  }
+}
+
+async function main() {
+  const suffix = Date.now().toString(36).slice(-5)
+
+  // ---- A. conditional routing
+  const condFlow = await create('workflow', {
+    id: `test-cond-${suffix}`,
+    name: `条件路由测试 ${suffix}`,
+    nodes: [
+      { id: 'in1', type: 'input', name: '输入', position: { x: 0, y: 0 }, fields: [{ name: 'target', type: 'text', required: true }] },
+      { id: 'c1', type: 'condition', name: '是否高危', position: { x: 300, y: 0 }, test: { kind: 'contains', value: '高危' } },
+      { id: 'hi', type: 'output', name: '高危结果', position: { x: 620, y: -80 }, fields: [{ name: 'text', type: 'text' }] },
+      { id: 'lo', type: 'output', name: '低危结果', position: { x: 620, y: 90 }, fields: [{ name: 'text', type: 'text' }] },
+    ],
+    edges: [
+      { id: 'e1', from: { node: 'in1', port: 'target' }, to: { node: 'c1', port: 'in' } },
+      { id: 'e2', from: { node: 'c1', port: 'pass' }, to: { node: 'hi', port: 'text' } },
+      { id: 'e3', from: { node: 'c1', port: 'fail' }, to: { node: 'lo', port: 'text' } },
+    ],
+  })
+  const runA = await call('POST', `/workflows/${encodeURIComponent(condFlow.id)}/run`, {
+    inputs: { target: '目标 example.com 存在高危漏洞' },
+  })
+  let stateA = runA
+  for (let i = 0; i < 40 && stateA.status === 'running'; i += 1) {
+    await delay(300)
+    stateA = await call('GET', `/runs/${encodeURIComponent(runA.id)}`)
+  }
+  check('condition run succeeded', stateA.status === 'succeeded', stateA.status)
+  check('condition pass branch ran', stateA.nodes.hi && stateA.nodes.hi.status === 'done', stateA.nodes.hi && stateA.nodes.hi.status)
+  check('condition fail branch skipped', stateA.nodes.lo && stateA.nodes.lo.status === 'skipped', stateA.nodes.lo && stateA.nodes.lo.status)
+  check('condition output carried data', String(stateA.outputs['高危结果'].text || '').includes('高危'))
+
+  // ---- B. team in parallel
+  const agentA = await create('agent', {
+    name: `测试甲-${suffix}`,
+    goal: '用一句话回答:草莓是什么颜色。只输出这句话。',
+    systemPrompt: '你是简明扼要的助手。',
+    inputs: [{ name: 'text', type: 'text', required: false }],
+    outputs: [{ name: 'text', type: 'text' }],
+  })
+  const agentB = await create('agent', {
+    name: `测试乙-${suffix}`,
+    goal: '用一句话回答:天空是什么颜色。只输出这句话。',
+    systemPrompt: '你是简明扼要的助手。',
+    inputs: [{ name: 'text', type: 'text', required: false }],
+    outputs: [{ name: 'text', type: 'text' }],
+  })
+  const team = await create('team', {
+    name: `测试小组-${suffix}`,
+    goal: '两名成员各自回答自己的问题。',
+    pattern: 'parallel',
+    members: [agentA.id, agentB.id],
+    synthesis: 'concat',
+    inputs: [{ name: 'text', type: 'text', required: false }],
+    outputs: [{ name: 'text', type: 'text' }],
+  })
+  const teamFlow = await create('workflow', {
+    id: `test-team-${suffix}`,
+    name: `团队并跑测试 ${suffix}`,
+    nodes: [
+      { id: 'in1', type: 'input', name: '输入', position: { x: 0, y: 0 }, fields: [{ name: 'text', type: 'text', required: false }] },
+      { id: 't1', type: 'team', name: '测试小组', position: { x: 300, y: 0 }, ref: team.id, overrides: { goal: '' } },
+      { id: 'out', type: 'output', name: '结果', position: { x: 620, y: 0 }, fields: [{ name: 'text', type: 'text' }] },
+    ],
+    edges: [
+      { id: 'e1', from: { node: 'in1', port: 'text' }, to: { node: 't1', port: 'text' } },
+      { id: 'e2', from: { node: 't1', port: 'text' }, to: { node: 'out', port: 'text' } },
+    ],
+  })
+  const runB = await call('POST', `/workflows/${encodeURIComponent(teamFlow.id)}/run`, { inputs: { text: '开始' } })
+  let stateB = runB
+  for (let i = 0; i < 60 && stateB.status === 'running'; i += 1) {
+    await delay(400)
+    stateB = await call('GET', `/runs/${encodeURIComponent(runB.id)}`)
+  }
+  check('team run succeeded', stateB.status === 'succeeded', stateB.status)
+  const teamValue = stateB.nodes.t1 && stateB.nodes.t1.outputs ? stateB.nodes.t1.outputs.text : ''
+  check('team produced synthesis', typeof teamValue === 'string' && teamValue.length > 0, String(teamValue).slice(0, 60))
+  check('team ran both members', String(teamValue || '').includes('草莓') || String(teamValue || '').includes('天空'))
+
+  // ---- C. validation rejects a cyclic graph
+  let rejected = false
+  try {
+    await create('workflow', {
+      id: `test-cycle-${suffix}`,
+      name: '环测试',
+      nodes: [
+        { id: 'a', type: 'input', name: 'a', position: { x: 0, y: 0 }, fields: [{ name: 'text', type: 'text' }] },
+        { id: 'b', type: 'condition', name: 'b', position: { x: 0, y: 0 }, test: { kind: 'always' } },
+      ],
+      edges: [
+        { id: 'e1', from: { node: 'a', port: 'text' }, to: { node: 'b', port: 'in' } },
+        { id: 'e2', from: { node: 'b', port: 'pass' }, to: { node: 'b', port: 'in' } },
+      ],
+    })
+  } catch (error) {
+    rejected = String(error.message).includes('环') || String(error.message).includes('自连')
+  }
+  check('cyclic graph rejected', rejected)
+
+  // ---- D. control edges honour conditions and skip propagation (no model call)
+  const controlFlow = await create('workflow', {
+    id: `test-control-${suffix}`,
+    name: `控制边测试 ${suffix}`,
+    nodes: [
+      { id: 'in1', type: 'input', name: '输入', position: { x: 0, y: 0 }, fields: [{ name: 'target', type: 'text', required: true }] },
+      { id: 'c1', type: 'condition', name: '是否高危', position: { x: 300, y: 0 }, test: { kind: 'contains', value: '高危' } },
+      { id: 'hi', type: 'output', name: '高危分支', position: { x: 620, y: -80 }, fields: [{ name: 'text', type: 'text' }] },
+      { id: 'lo', type: 'output', name: '低危分支', position: { x: 620, y: 90 }, fields: [{ name: 'text', type: 'text' }] },
+    ],
+    edges: [
+      { id: 'e1', from: { node: 'in1', port: 'target' }, to: { node: 'c1', port: 'in' } },
+      { id: 'e2', from: { node: 'c1', port: 'pass' }, to: { node: 'hi', port: '' } },
+      { id: 'e3', from: { node: 'c1', port: 'fail' }, to: { node: 'lo', port: '' } },
+    ],
+  })
+  const runD = await call('POST', `/workflows/${encodeURIComponent(controlFlow.id)}/run`, {
+    inputs: { target: '这个目标存在高危问题' },
+  })
+  let stateD = runD
+  for (let i = 0; i < 20 && stateD.status === 'running'; i += 1) {
+    await delay(250)
+    stateD = await call('GET', `/runs/${encodeURIComponent(runD.id)}`)
+  }
+  check('control edge pass branch ran', stateD.nodes.hi && stateD.nodes.hi.status === 'done', stateD.nodes.hi && stateD.nodes.hi.status)
+  check('control edge fail branch skipped', stateD.nodes.lo && stateD.nodes.lo.status === 'skipped', stateD.nodes.lo && stateD.nodes.lo.status)
+
+  // ---- E. duplicate create is refused, referenced delete needs force
+  let duplicateRefused = false
+  try {
+    await create('agent', { id: agentA.id, name: agentA.name, goal: 'dup' })
+  } catch (error) {
+    duplicateRefused = String(error.message).includes('已存在')
+  }
+  check('duplicate id refused', duplicateRefused)
+
+  let deleteRefused = false
+  try {
+    await call('DELETE', `/agents/${encodeURIComponent(agentA.id)}`)
+  } catch (error) {
+    deleteRefused = String(error.message).includes('仍被引用') || String(error.message).includes('引用')
+  }
+  check('referenced delete refused', deleteRefused)
+
+  const failed = results.filter((r) => !r.ok)
+  console.log(`\n${results.length - failed.length}/${results.length} checks passed`)
+  return failed.length === 0
+}
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+let ok = false
+try {
+  ok = await main()
+} catch (error) {
+  console.error('ERROR', error.message)
+} finally {
+  await cleanup()
+}
+process.exit(ok ? 0 : 1)

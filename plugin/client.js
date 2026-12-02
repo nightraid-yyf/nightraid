@@ -1,0 +1,2024 @@
+/**
+ * Browser half of @local/nightriad-orchestrator.
+ *
+ * A ComfyUI-style graph editor: pan/zoom canvas, draggable nodes, port-to-port
+ * wiring, and an inspector that edits the definitions behind each node.
+ * Everything the page changes goes through the plugin's own HTTP route, so the
+ * agent tool and the canvas share one implementation.
+ */
+window.__ModuleLoader__.load({
+  id: '@local/nightriad-orchestrator',
+  factory(require) {
+    const React = require('react')
+    const h = React.createElement
+    const { useState, useEffect, useRef, useMemo, useCallback } = React
+
+    // ---------------------------------------------------------------- ui state
+
+    const listeners = new Set()
+    const ui = { open: false }
+    const emit = () => {
+      for (const fn of listeners) fn()
+    }
+    function setOpen(value) {
+      if (ui.open === value) return
+      ui.open = value
+      emit()
+    }
+    function useOpen() {
+      const [, force] = React.useReducer((n) => n + 1, 0)
+      useEffect(() => {
+        listeners.add(force)
+        return () => listeners.delete(force)
+      }, [])
+      return ui.open
+    }
+
+    // ---------------------------------------------------------------- api
+
+    const API = '/nightriad/api'
+    async function api(method, path, body) {
+      const response = await fetch(API + path, {
+        method,
+        headers: body ? { 'content-type': 'application/json' } : undefined,
+        body: body ? JSON.stringify(body) : undefined,
+      })
+      const text = await response.text()
+      let data = null
+      try {
+        data = text ? JSON.parse(text) : null
+      } catch {
+        data = { error: text }
+      }
+      if (!response.ok) {
+        const error = new Error((data && data.error) || response.statusText)
+        error.errors = (data && data.errors) || []
+        throw error
+      }
+      return data
+    }
+
+    // ---------------------------------------------------------------- constants
+
+    const TYPE_LABEL = { text: '文本', json: 'JSON', any: '任意' }
+    const NODE_META = {
+      agent: { label: 'Agent', color: 'var(--dsw-alias-brand-primary)' },
+      team: { label: 'Team', color: '#8b5cf6' },
+      input: { label: '输入', color: '#0f9d58' },
+      output: { label: '输出', color: '#d97706' },
+      condition: { label: '条件', color: '#64748b' },
+    }
+    const PATTERN_LABEL = {
+      sequential: '顺序接力',
+      parallel: '并行分头',
+      supervisor: '主管调度',
+      debate: '多轮辩论',
+    }
+    const CONDITION_LABEL = {
+      always: '总是触发',
+      contains: '包含',
+      'not-contains': '不包含',
+      equals: '等于',
+      'not-equals': '不等于',
+      regex: '正则匹配',
+      'json-path': 'JSON 字段',
+    }
+    const STATUS_LABEL = {
+      pending: '等待',
+      running: '运行中',
+      done: '完成',
+      succeeded: '成功',
+      failed: '失败',
+      skipped: '已跳过',
+      blocked: '被阻断',
+      cancelled: '已取消',
+    }
+
+    const NODE_W = 228
+    const HEADER_H = 36
+    const ROW_H = 24
+    const FOOTER_H = 12
+
+    function statusLabel(status) {
+      return STATUS_LABEL[status] || status || ''
+    }
+
+    function nodePortsClient(node, defs) {
+      const agent = (id) => defs.agents.find((a) => a.id === id)
+      const team = (id) => defs.teams.find((t) => t.id === id)
+      switch (node.type) {
+        case 'input':
+          return { inputs: [], outputs: (node.fields || []).map((f) => ({ name: f.name, type: f.type })) }
+        case 'output':
+          return { inputs: (node.fields || []).map((f) => ({ name: f.name, type: f.type })), outputs: [] }
+        case 'agent': {
+          const a = agent(node.ref)
+          return {
+            inputs: (a ? a.inputs : []).map((p) => ({ name: p.name, type: p.type })),
+            outputs: (a ? a.outputs : []).map((p) => ({ name: p.name, type: p.type })),
+          }
+        }
+        case 'team': {
+          const t = team(node.ref)
+          return {
+            inputs: (t ? t.inputs : []).map((p) => ({ name: p.name, type: p.type })),
+            outputs: (t ? t.outputs : []).map((p) => ({ name: p.name, type: p.type })),
+          }
+        }
+        case 'condition':
+          return {
+            inputs: [{ name: 'in', type: 'any' }],
+            outputs: [{ name: 'pass', type: 'any' }, { name: 'fail', type: 'any' }],
+          }
+        default:
+          return { inputs: [], outputs: [] }
+      }
+    }
+
+    function nodeGeometry(node, defs) {
+      const ports = nodePortsClient(node, defs)
+      const rows = Math.max(ports.inputs.length, ports.outputs.length, 1)
+      return { width: NODE_W, height: HEADER_H + rows * ROW_H + FOOTER_H, ports }
+    }
+
+    function portPoint(node, geo, role, index) {
+      return {
+        x: role === 'in' ? node.position.x : node.position.x + geo.width,
+        y: node.position.y + HEADER_H + index * ROW_H + ROW_H / 2,
+      }
+    }
+
+    function edgePath(from, to) {
+      const dx = Math.max(40, Math.abs(to.x - from.x) * 0.5)
+      return `M ${from.x} ${from.y} C ${from.x + dx} ${from.y}, ${to.x - dx} ${to.y}, ${to.x} ${to.y}`
+    }
+
+    function compatibleTypes(a, b) {
+      return a === 'any' || b === 'any' || !a || !b || a === b
+    }
+
+    function createsCycle(edges, fromNode, toNode) {
+      if (fromNode === toNode) return true
+      const adjacency = new Map()
+      for (const edge of edges) {
+        if (!adjacency.has(edge.from.node)) adjacency.set(edge.from.node, [])
+        adjacency.get(edge.from.node).push(edge.to.node)
+      }
+      const seen = new Set()
+      const stack = [toNode]
+      while (stack.length) {
+        const id = stack.pop()
+        if (id === fromNode) return true
+        if (seen.has(id)) continue
+        seen.add(id)
+        for (const next of adjacency.get(id) || []) stack.push(next)
+      }
+      return false
+    }
+
+    function uid(prefix) {
+      return `${prefix}-${Math.random().toString(36).slice(2, 8)}${Date.now().toString(36).slice(-3)}`
+    }
+
+    /** Pointer capture is best-effort: some environments do not implement it. */
+    function capturePointer(element, pointerId) {
+      try {
+        if (element && typeof element.setPointerCapture === 'function') element.setPointerCapture(pointerId)
+      } catch {
+        // dragging still works without capture while the pointer stays inside
+      }
+    }
+
+    function emptyNode(type, patch) {
+      const base = { id: uid(type), type, name: '', position: { x: 0, y: 0 } }
+      let node
+      if (type === 'input') node = { ...base, name: '输入', fields: [{ name: 'text', type: 'text', required: false }] }
+      else if (type === 'output') node = { ...base, name: '输出', fields: [{ name: 'text', type: 'text' }] }
+      else if (type === 'agent') node = { ...base, name: 'Agent', ref: '', overrides: { goal: '', systemPrompt: '', outputFormat: '' } }
+      else if (type === 'team') node = { ...base, name: 'Team', ref: '', overrides: { goal: '' } }
+      else node = { ...base, name: '条件', test: { kind: 'contains', value: '' } }
+      return Object.assign(node, patch || {})
+    }
+
+    function clone(value) {
+      return JSON.parse(JSON.stringify(value))
+    }
+
+    function fmtTime(ms) {
+      if (!ms) return '—'
+      const d = new Date(ms)
+      const pad = (n) => String(n).padStart(2, '0')
+      return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+    }
+
+    function describeCondition(condition) {
+      if (!condition || condition.kind === 'always') return '总是'
+      const label = CONDITION_LABEL[condition.kind] || condition.kind
+      if (condition.kind === 'json-path') return `${label} ${condition.path || '?'} ${condition.op} ${condition.value}`
+      if (condition.kind === 'regex') return `${label} /${condition.value}/`
+      return `${label}「${condition.value}」`
+    }
+
+    // ---------------------------------------------------------------- styles
+
+    const CSS = `
+      .nr-root{--nr-agent:var(--dsw-alias-brand-primary);--nr-team:#8b5cf6;--nr-input:#0f9d58;--nr-output:#d97706;--nr-cond:#64748b;
+        position:fixed;inset:0;display:flex;flex-direction:column;background:var(--dsw-alias-bg-base);
+        color:var(--dsw-alias-label-primary);font-size:13px;pointer-events:auto;z-index:40}
+      .nr-top{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1)}
+      .nr-title{font-weight:600;font-size:13px;margin-right:4px;white-space:nowrap}
+      .nr-spacer{flex:1}
+      .nr-btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;
+        border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);
+        cursor:pointer;font-size:12px;white-space:nowrap}
+      .nr-btn:hover:not(:disabled){border-color:var(--dsw-alias-border-l2)}
+      .nr-btn:disabled{opacity:.4;cursor:not-allowed}
+      .nr-btn.primary{background:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary);color:#fff}
+      .nr-btn.danger{color:var(--dsw-alias-state-error-primary)}
+      .nr-btn.ghost{background:transparent;border-color:transparent}
+      .nr-input,.nr-select,.nr-area{width:100%;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l1);
+        background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);border-radius:6px;padding:6px 8px;font-size:12px;
+        font-family:inherit;outline:none}
+      .nr-input:focus,.nr-select:focus,.nr-area:focus{border-color:var(--dsw-alias-brand-primary)}
+      .nr-area{resize:vertical;min-height:72px;line-height:1.5}
+      .nr-body{flex:1;display:flex;min-height:0;position:relative}
+      .nr-left{width:216px;border-right:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);
+        overflow:auto;padding:10px;display:flex;flex-direction:column;gap:14px}
+      .nr-right{width:312px;border-left:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);
+        overflow:auto;padding:12px;display:flex;flex-direction:column;gap:12px}
+      .nr-center{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
+      .nr-sec{font-size:11px;letter-spacing:.02em;color:var(--dsw-alias-label-secondary);margin-bottom:6px}
+      .nr-pal{display:flex;flex-direction:column;gap:5px}
+      .nr-pal-item{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;cursor:pointer;
+        border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2)}
+      .nr-pal-item:hover:not(.disabled){border-color:var(--dsw-alias-brand-primary)}
+      .nr-pal-item.disabled{opacity:.45;cursor:not-allowed}
+      .nr-dot{width:8px;height:8px;border-radius:50%;flex:none}
+      .nr-mini{font-size:11px;color:var(--dsw-alias-label-secondary)}
+      .nr-canvas{position:relative;flex:1;overflow:hidden;cursor:grab;touch-action:none;
+        background-color:var(--dsw-alias-bg-base);
+        background-image:radial-gradient(var(--dsw-alias-border-l1) 1px, transparent 1px);
+        background-repeat:repeat}
+      .nr-canvas.panning{cursor:grabbing}
+      .nr-canvas.linking{cursor:crosshair}
+      .nr-world{position:absolute;left:0;top:0;transform-origin:0 0}
+      .nr-edges{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
+      .nr-edge-hit{pointer-events:stroke;stroke:transparent;stroke-width:16;fill:none;cursor:pointer}
+      .nr-edge{fill:none;stroke:var(--dsw-alias-border-l2);stroke-width:2}
+      .nr-edge.sel{stroke:var(--dsw-alias-brand-primary);stroke-width:2.5}
+      .nr-edge.conditional{stroke-dasharray:5 4}
+      .nr-edge.dim{opacity:.35}
+      .nr-node{position:absolute;box-sizing:border-box;border-radius:10px;border:1px solid var(--dsw-alias-border-l2);
+        background:var(--dsw-alias-bg-layer-1);box-shadow:0 2px 10px rgba(0,0,0,.12);cursor:move;user-select:none}
+      .nr-node.sel{border-color:var(--dsw-alias-brand-primary);box-shadow:0 0 0 2px color-mix(in srgb, var(--dsw-alias-brand-primary) 45%, transparent)}
+      .nr-node.running{border-color:var(--dsw-alias-brand-primary);animation:nr-pulse 1.4s ease-in-out infinite}
+      @keyframes nr-pulse{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, transparent)}50%{box-shadow:0 0 0 5px transparent}}
+      .nr-node.done{border-color:var(--dsw-alias-state-success-primary)}
+      .nr-node.failed{border-color:var(--dsw-alias-state-error-primary)}
+      .nr-node.skipped,.nr-node.blocked{opacity:.55;border-style:dashed}
+      .nr-node-head{display:flex;align-items:center;gap:6px;height:36px;padding:0 8px;box-sizing:border-box;
+        border-bottom:1px solid var(--dsw-alias-border-l1);border-radius:9px 9px 0 0}
+      .nr-node-kind{font-size:10px;padding:1px 5px;border-radius:4px;letter-spacing:.02em;flex:none;font-weight:600}
+      .nr-node-name{font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+      .nr-node-body{display:flex;justify-content:space-between;padding:0 0 6px;box-sizing:border-box}
+      .nr-col{display:flex;flex-direction:column;min-width:0;flex:1}
+      .nr-col.out{align-items:flex-end}
+      .nr-row{height:24px;display:flex;align-items:center;gap:5px;font-size:11px;color:var(--dsw-alias-label-secondary);
+        padding:0 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+      .nr-port{position:absolute;width:11px;height:11px;border-radius:50%;border:2px solid var(--dsw-alias-bg-layer-1);
+        background:var(--dsw-alias-border-l2);cursor:crosshair;z-index:2}
+      .nr-port:hover,.nr-port.compat{background:var(--dsw-alias-brand-primary)}
+      .nr-port.compat{box-shadow:0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 30%, transparent)}
+      .nr-port.in{left:-6px}
+      .nr-port.out{right:-6px}
+      .nr-status{font-size:10px;color:var(--dsw-alias-label-secondary);padding:0 10px;overflow:hidden;
+        text-overflow:ellipsis;white-space:nowrap}
+      .nr-bar{display:flex;align-items:center;gap:10px;padding:7px 12px;border-top:1px solid var(--dsw-alias-border-l1);
+        background:var(--dsw-alias-bg-layer-1);font-size:12px}
+      .nr-modal-back{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:60}
+      .nr-modal{width:min(720px,92vw);max-height:86vh;display:flex;flex-direction:column;border-radius:10px;
+        background:var(--dsw-alias-bg-overlay);border:1px solid var(--dsw-alias-border-l2);overflow:hidden}
+      .nr-modal-head{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--dsw-alias-border-l1);font-weight:600}
+      .nr-modal-body{padding:14px;overflow:auto;display:flex;flex-direction:column;gap:12px}
+      .nr-modal-foot{display:flex;gap:8px;justify-content:flex-end;padding:10px 14px;border-top:1px solid var(--dsw-alias-border-l1)}
+      .nr-field{display:flex;flex-direction:column;gap:4px}
+      .nr-field > label{font-size:11px;color:var(--dsw-alias-label-secondary)}
+      .nr-grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+      .nr-grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+      .nr-rowline{display:grid;gap:6px;align-items:center}
+      .nr-banner{padding:8px 10px;border-radius:8px;font-size:12px;line-height:1.5;
+        background:color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);
+        color:var(--dsw-alias-state-error-primary);border:1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 35%, transparent)}
+      .nr-banner.overlay{position:absolute;left:12px;right:12px;top:8px;z-index:5}
+      .nr-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:999px;font-size:11px;
+        background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-secondary)}
+      .nr-hr{height:1px;background:var(--dsw-alias-border-l1);margin:2px 0}
+      .nr-list{display:flex;flex-direction:column;gap:5px}
+      .nr-item{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;cursor:pointer;
+        border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2);font-size:12px}
+      .nr-item:hover{border-color:var(--dsw-alias-border-l2)}
+      .nr-item.active{border-color:var(--dsw-alias-brand-primary)}
+      .nr-item-name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .nr-item-actions{display:none;gap:2px}
+      .nr-item:hover .nr-item-actions{display:flex}
+      .nr-mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;white-space:pre-wrap;word-break:break-word}
+      .nr-scroll{overflow:auto;max-height:220px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;padding:8px;background:var(--dsw-alias-bg-base)}
+      .nr-empty{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.6;padding:8px 0}
+      .nr-toast{position:absolute;right:16px;bottom:56px;z-index:8;padding:8px 12px;border-radius:8px;font-size:12px;
+        background:var(--dsw-alias-bg-overlay);border:1px solid var(--dsw-alias-border-l2);
+        box-shadow:0 6px 20px rgba(0,0,0,.18);display:flex;gap:10px;align-items:center}
+      .nr-table{width:100%;border-collapse:collapse;font-size:11px}
+      .nr-table td{padding:2px 4px;border-bottom:1px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-secondary)}
+      .nr-table td:first-child{color:var(--dsw-alias-label-primary)}
+    `
+
+    // ---------------------------------------------------------------- atoms
+
+    function Btn(props) {
+      const { variant, children, ...rest } = props
+      return h('button', { ...rest, type: 'button', className: `nr-btn${variant ? ' ' + variant : ''}` }, children)
+    }
+
+    function Field(props) {
+      return h('div', { className: 'nr-field' }, props.label ? h('label', null, props.label) : null, props.children)
+    }
+
+    function TextInput(props) {
+      return h('input', { ...props, className: 'nr-input' })
+    }
+
+    function TextArea(props) {
+      return h('textarea', { ...props, className: 'nr-area' })
+    }
+
+    function Select(props) {
+      const { options, ...rest } = props
+      return h(
+        'select',
+        { ...rest, className: 'nr-select' },
+        (options || []).map((option) => h('option', { key: option.value, value: option.value }, option.label)),
+      )
+    }
+
+    function Modal(props) {
+      const bodyRef = useRef(null)
+      useEffect(() => {
+        const onKey = (event) => {
+          if (event.key === 'Escape') {
+            event.stopPropagation()
+            props.onClose()
+          }
+        }
+        window.addEventListener('keydown', onKey, true)
+        const focusable = bodyRef.current && bodyRef.current.querySelector('input, textarea, select, button')
+        if (focusable) focusable.focus()
+        return () => window.removeEventListener('keydown', onKey, true)
+      }, [props.onClose])
+      return h(
+        'div',
+        { className: 'nr-modal-back', onPointerDown: (e) => { if (e.target === e.currentTarget) props.onClose() } },
+        h(
+          'div',
+          { className: 'nr-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': props.title },
+          h('div', { className: 'nr-modal-head' }, props.title, h('span', { className: 'nr-spacer' }), props.headExtra || null),
+          h('div', { className: 'nr-modal-body', ref: bodyRef }, props.children),
+          props.footer ? h('div', { className: 'nr-modal-foot' }, props.footer) : null,
+        ),
+      )
+    }
+
+    function StatusPill(props) {
+      const { status } = props
+      const color =
+        status === 'succeeded' || status === 'done' ? 'var(--dsw-alias-state-success-primary)'
+          : status === 'failed' ? 'var(--dsw-alias-state-error-primary)'
+            : status === 'running' ? 'var(--dsw-alias-brand-primary)'
+              : status === 'skipped' || status === 'blocked' ? 'var(--dsw-alias-state-warn-primary)'
+                : 'var(--dsw-alias-state-idle-primary)'
+      return h('span', { className: 'nr-chip' }, h('span', { className: 'nr-dot', style: { background: color } }), statusLabel(status) || '—')
+    }
+
+    // ---------------------------------------------------------------- port rows
+
+    function PortRows(props) {
+      const { value, onChange, showRequired } = props
+      const rows = value || []
+      const update = (index, patch) => {
+        onChange(rows.map((row, i) => (i === index ? { ...row, ...patch } : row)))
+      }
+      return h(
+        'div',
+        { className: 'nr-list' },
+        rows.map((row, index) =>
+          h(
+            'div',
+            { key: index, className: 'nr-rowline', style: { gridTemplateColumns: '1fr 92px auto' } },
+            h(TextInput, {
+              value: row.name,
+              placeholder: '端口名',
+              onChange: (e) => update(index, { name: e.target.value }),
+            }),
+            h(Select, {
+              value: row.type || 'text',
+              options: Object.keys(TYPE_LABEL).map((t) => ({ value: t, label: TYPE_LABEL[t] })),
+              onChange: (e) => update(index, { type: e.target.value }),
+            }),
+            h(
+              'div',
+              { style: { display: 'flex', gap: 4, alignItems: 'center' } },
+              showRequired
+                ? h('label', { className: 'nr-mini', style: { display: 'flex', alignItems: 'center', gap: 4 } },
+                  h('input', { type: 'checkbox', checked: Boolean(row.required), onChange: (e) => update(index, { required: e.target.checked }) }),
+                  '必填')
+                : null,
+              h(Btn, { variant: 'ghost', title: '删除端口', onClick: () => onChange(rows.filter((_, i) => i !== index)) }, '×'),
+            ),
+          ),
+        ),
+        h(Btn, { variant: 'ghost', onClick: () => onChange([...rows, { name: `port${rows.length + 1}`, type: 'text', required: false }]) }, '+ 端口'),
+      )
+    }
+
+    // ---------------------------------------------------------------- launcher
+
+    function Launcher(props) {
+      const wide = Boolean(props && props.wide)
+      return h(
+        'button',
+        {
+          type: 'button',
+          title: 'Nightriad 编排器',
+          'aria-label': 'Nightriad 编排器',
+          onClick: () => setOpen(true),
+          style: {
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: wide ? 'flex-start' : 'center',
+            gap: 8,
+            width: wide ? '100%' : 32,
+            height: 32,
+            padding: wide ? '0 8px' : 0,
+            border: '1px solid var(--dsw-alias-border-l1)',
+            borderRadius: 8,
+            background: 'transparent',
+            color: 'var(--dsw-alias-label-secondary)',
+            cursor: 'pointer',
+            fontSize: 12,
+          },
+        },
+        h('svg', { width: 15, height: 15, viewBox: '0 0 36 36', 'aria-hidden': true },
+          h('g', { fill: 'none', stroke: 'currentColor', strokeWidth: 2.4, strokeLinecap: 'round' },
+            h('path', { d: 'M18 12v3.5c0 2.2-1.8 4-4 4h-1.6M18 12v3.5c0 2.2 1.8 4 4 4h1.6' })),
+          h('rect', { x: 12.5, y: 4, width: 11, height: 8, rx: 2.5, fill: 'currentColor' }),
+          h('rect', { x: 4, y: 23, width: 9, height: 8, rx: 2, fill: 'currentColor', opacity: 0.7 }),
+          h('rect', { x: 23, y: 23, width: 9, height: 8, rx: 2, fill: 'currentColor', opacity: 0.7 })),
+        wide ? h('span', null, '编排器') : null,
+      )
+    }
+
+    // ---------------------------------------------------------------- overlay
+
+    function Panel() {
+      const open = useOpen()
+      useEffect(() => {
+        if (!open) return undefined
+        const onKey = (event) => {
+          if (event.key === 'Escape') setOpen(false)
+        }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+      }, [open])
+      if (!open) return null
+      return h(
+        'div',
+        { style: { position: 'fixed', inset: 0, pointerEvents: 'auto' } },
+        h('style', null, CSS),
+        h(Orchestrator, { onClose: () => setOpen(false) }),
+      )
+    }
+
+    // ---------------------------------------------------------------- orchestrator
+
+    function Orchestrator(props) {
+      const [catalog, setCatalog] = useState(null)
+      const [workflow, setWorkflow] = useState(null)
+      const [selection, setSelection] = useState({ nodes: [], edge: null })
+      const [modal, setModal] = useState(null)
+      const [run, setRun] = useState(null)
+      const [error, setError] = useState('')
+      const [notice, setNotice] = useState('')
+      const [saveState, setSaveState] = useState('idle')
+      const [view, setView] = useState({ x: 40, y: 40, zoom: 1 })
+      const [bottomTab, setBottomTab] = useState('summary')
+      const saveTimer = useRef(null)
+      const saveSeq = useRef(0)
+      const history = useRef([])
+      const lastHistory = useRef(0)
+      const noticeTimer = useRef(null)
+
+      const defs = catalog || { agents: [], teams: [], workflows: [], runs: [], defaults: {}, dataDir: '', warnings: [] }
+      const running = Boolean(run && run.status === 'running')
+
+      const flash = useCallback((message) => {
+        setNotice(message)
+        if (noticeTimer.current) clearTimeout(noticeTimer.current)
+        noticeTimer.current = setTimeout(() => setNotice(''), 2600)
+      }, [])
+
+      const refresh = useCallback(async () => {
+        try {
+          const state = await api('GET', '/state')
+          setCatalog(state)
+          return state
+        } catch (err) {
+          setError(`加载失败: ${err.message}`)
+          return null
+        }
+      }, [])
+
+      useEffect(() => {
+        refresh().then((state) => {
+          if (!state) return
+          const first = state.workflows && state.workflows[0]
+          if (first) setWorkflow(clone(first))
+        })
+      }, [refresh])
+
+      // Debounced auto-save of the whole workflow document.
+      const scheduleSave = useCallback((next) => {
+        if (!next || !next.id) return
+        setSaveState('saving')
+        if (saveTimer.current) clearTimeout(saveTimer.current)
+        saveTimer.current = setTimeout(async () => {
+          const seq = ++saveSeq.current
+          try {
+            const saved = await api('PUT', `/workflows/${encodeURIComponent(next.id)}`, next)
+            if (seq !== saveSeq.current) return
+            setSaveState('saved')
+            setError('')
+            setCatalog((current) => {
+              if (!current) return current
+              const workflows = current.workflows.some((w) => w.id === saved.id)
+                ? current.workflows.map((w) => (w.id === saved.id ? saved : w))
+                : [saved, ...current.workflows]
+              return { ...current, workflows }
+            })
+          } catch (err) {
+            if (seq !== saveSeq.current) return
+            setSaveState('error')
+            setError(`保存失败: ${err.message}`)
+          }
+        }, 650)
+      }, [])
+
+      const mutate = useCallback((mutator, options) => {
+        setWorkflow((current) => {
+          if (!current) return current
+          const now = Date.now()
+          if (!options || !options.silent) {
+            if (now - lastHistory.current > 300) {
+              history.current.push(clone(current))
+              if (history.current.length > 30) history.current.shift()
+              lastHistory.current = now
+            }
+          }
+          const next = mutator(clone(current))
+          scheduleSave(next)
+          return next
+        })
+      }, [scheduleSave])
+
+      const undo = useCallback(() => {
+        const previous = history.current.pop()
+        if (!previous) {
+          flash('没有可撤销的操作')
+          return
+        }
+        setWorkflow(previous)
+        setSelection({ nodes: [], edge: null })
+        scheduleSave(previous)
+        setNotice('已撤销')
+        setTimeout(() => setNotice(''), 1500)
+      }, [scheduleSave, flash])
+
+      // Run polling.
+      useEffect(() => {
+        if (!run || run.status !== 'running') return undefined
+        let cancelled = false
+        const timer = setInterval(async () => {
+          try {
+            const latest = await api('GET', `/runs/${encodeURIComponent(run.id)}`)
+            if (cancelled) return
+            setRun(latest)
+            if (latest.status !== 'running') refresh()
+          } catch {
+            // keep polling; a transient failure should not kill the panel
+          }
+        }, 700)
+        return () => {
+          cancelled = true
+          clearInterval(timer)
+        }
+      }, [run, refresh])
+
+      const updateNode = useCallback((id, patch) => {
+        mutate((draft) => {
+          draft.nodes = draft.nodes.map((node) => (node.id === id ? { ...node, ...patch } : node))
+          return draft
+        })
+      }, [mutate])
+
+      const updateEdge = useCallback((id, patch) => {
+        mutate((draft) => {
+          draft.edges = draft.edges.map((edge) => (edge.id === id ? { ...edge, ...patch } : edge))
+          return draft
+        })
+      }, [mutate])
+
+      const worldCenter = useCallback(() => {
+        const canvas = document.querySelector('.nr-canvas')
+        const rect = canvas ? canvas.getBoundingClientRect() : { width: 900, height: 600 }
+        return { x: (rect.width / 2 - view.x) / view.zoom, y: (rect.height / 2 - view.y) / view.zoom }
+      }, [view])
+
+      const addNode = useCallback((type, patch) => {
+        const center = worldCenter()
+        const offset = workflow ? (workflow.nodes.length % 6) * 26 : 0
+        const node = emptyNode(type, {
+          ...patch,
+          position: { x: Math.round(center.x - NODE_W / 2 + offset), y: Math.round(center.y - 60 + offset) },
+        })
+        mutate((draft) => {
+          draft.nodes.push(node)
+          return draft
+        })
+        setSelection({ nodes: [node.id], edge: null })
+      }, [mutate, view, workflow])
+
+      const removeSelection = useCallback(() => {
+        const { nodes, edge } = selection
+        if (edge) {
+          mutate((draft) => {
+            draft.edges = draft.edges.filter((item) => item.id !== edge)
+            return draft
+          })
+          setSelection({ nodes: [], edge: null })
+          flash('已删除连线')
+          return
+        }
+        if (nodes.length === 0) return
+        mutate((draft) => {
+          const set = new Set(nodes)
+          draft.nodes = draft.nodes.filter((node) => !set.has(node.id))
+          draft.edges = draft.edges.filter((item) => !set.has(item.from.node) && !set.has(item.to.node))
+          return draft
+        })
+        setSelection({ nodes: [], edge: null })
+        flash(`已删除 ${nodes.length} 个节点`)
+      }, [mutate, selection, flash])
+
+      // Keyboard: delete removes the selection, Ctrl+Z undoes, unless typing.
+      useEffect(() => {
+        const onKey = (event) => {
+          const tag = (document.activeElement && document.activeElement.tagName) || ''
+          if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return
+          const mod = event.ctrlKey || event.metaKey
+          if (mod && String(event.key).toLowerCase() === 'z') {
+            event.preventDefault()
+            undo()
+            return
+          }
+          if (event.key === 'Delete' || event.key === 'Backspace') {
+            event.preventDefault()
+            removeSelection()
+          }
+        }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+      }, [removeSelection, undo])
+
+      const connect = useCallback((from, to) => {
+        if (!workflow) return
+        if (from.node === to.node) {
+          flash('不能连接同一个节点')
+          return
+        }
+        if (createsCycle(workflow.edges, from.node, to.node)) {
+          setError('不允许形成环:这条连线会让节点互相依赖')
+          return
+        }
+        const replaced = workflow.edges.some((edge) => edge.to.node === to.node && edge.to.port === to.port)
+        mutate((draft) => {
+          if (replaced) {
+            draft.edges = draft.edges.filter((edge) => !(edge.to.node === to.node && edge.to.port === to.port))
+          }
+          draft.edges.push({
+            id: uid('edge'),
+            from: { node: from.node, port: from.port },
+            to: { node: to.node, port: to.port },
+            condition: null,
+          })
+          return draft
+        })
+        setError('')
+        if (replaced) flash('该输入端口原有连线已被替换')
+      }, [mutate, workflow, flash])
+
+      const validateForRun = useCallback(() => {
+        if (!workflow) return { ok: false, problems: [] }
+        const problems = []
+        const nodeIds = new Set(workflow.nodes.map((n) => n.id))
+        for (const node of workflow.nodes) {
+          if ((node.type === 'agent' || node.type === 'team') && !node.ref) {
+            problems.push({ nodeId: node.id, message: `节点「${node.name || node.id}」还没有绑定 ${node.type === 'agent' ? 'agent' : 'team'} 定义` })
+          }
+          if (node.type === 'agent' && node.ref && !defs.agents.some((a) => a.id === node.ref)) {
+            problems.push({ nodeId: node.id, message: `节点「${node.name || node.id}」引用的 agent 已不存在` })
+          }
+          if (node.type === 'team' && node.ref && !defs.teams.some((t) => t.id === node.ref)) {
+            problems.push({ nodeId: node.id, message: `节点「${node.name || node.id}」引用的 team 已不存在` })
+          }
+        }
+        for (const edge of workflow.edges) {
+          if (!nodeIds.has(edge.from.node) || !nodeIds.has(edge.to.node)) {
+            problems.push({ nodeId: edge.from.node, message: '存在悬空连线' })
+          }
+        }
+        return { ok: problems.length === 0, problems }
+      }, [workflow, defs])
+
+      const startRun = useCallback(async (inputs) => {
+        if (!workflow) return
+        const check = validateForRun()
+        if (!check.ok) {
+          setError(check.problems.map((p) => p.message).join('; '))
+          if (check.problems[0] && check.problems[0].nodeId) {
+            setSelection({ nodes: [check.problems[0].nodeId], edge: null })
+          }
+          return
+        }
+        try {
+          setError('')
+          const started = await api('POST', `/workflows/${encodeURIComponent(workflow.id)}/run`, { inputs: inputs || {} })
+          setRun(started)
+          setBottomTab('summary')
+        } catch (err) {
+          setError(`启动失败: ${err.message}`)
+        }
+      }, [workflow, validateForRun])
+
+      const openRunDialog = useCallback(() => {
+        if (!workflow) return
+        const check = validateForRun()
+        if (!check.ok) {
+          setError(check.problems.map((p) => p.message).join('; '))
+          if (check.problems[0] && check.problems[0].nodeId) setSelection({ nodes: [check.problems[0].nodeId], edge: null })
+          return
+        }
+        const fields = workflow.nodes
+          .filter((n) => n.type === 'input')
+          .flatMap((node) => (node.fields || []).map((field) => ({ node, field })))
+        if (fields.length === 0) startRun({})
+        else setModal({ type: 'run', fields })
+      }, [workflow, validateForRun, startRun])
+
+      const cancelRun = useCallback(async () => {
+        if (!run) return
+        try {
+          const latest = await api('POST', `/runs/${encodeURIComponent(run.id)}/cancel`)
+          setRun(latest)
+        } catch (err) {
+          setError(`取消失败: ${err.message}`)
+        }
+      }, [run])
+
+      const createWorkflow = useCallback(async () => {
+        try {
+          const saved = await api('POST', '/workflows', {
+            name: `未命名工作流 ${(catalog ? catalog.workflows.length + 1 : 1)}`,
+            nodes: [],
+            edges: [],
+          })
+          setCatalog((current) => (current ? { ...current, workflows: [saved, ...current.workflows] } : current))
+          setWorkflow(clone(saved))
+          setSelection({ nodes: [], edge: null })
+          setRun(null)
+          setError('')
+          history.current = []
+        } catch (err) {
+          setError(`新建失败: ${err.message}`)
+        }
+      }, [catalog])
+
+      const deleteWorkflow = useCallback(async () => {
+        if (!workflow) return
+        if (!window.confirm(`删除工作流「${workflow.name}」?`)) return
+        try {
+          await api('DELETE', `/workflows/${encodeURIComponent(workflow.id)}`)
+          const state = await refresh()
+          const next = state && state.workflows ? state.workflows[0] : null
+          setWorkflow(next ? clone(next) : null)
+          setRun(null)
+        } catch (err) {
+          setError(`删除失败: ${err.message}`)
+        }
+      }, [refresh, workflow])
+
+      const seedExample = useCallback(async () => {
+        try {
+          const ensureAgent = async (name, doc) => {
+            const existing = (catalog ? catalog.agents : []).find((agent) => agent.name === name)
+            if (existing) return existing
+            try {
+              return await api('POST', '/agents', { ...doc, name })
+            } catch (err) {
+              const state = await api('GET', '/state')
+              const fallback = state.agents.find((agent) => agent.name === name)
+              if (fallback) return fallback
+              throw err
+            }
+          }
+          const agentA = await ensureAgent('侦察员', {
+            goal: '根据给定目标产出攻击面清单:子域、端口、可访问端点。',
+            systemPrompt: '你是一名 Web 安全侦察专家。只写事实与可执行的下一步,标注不确定项。',
+            inputs: [{ name: 'target', type: 'text', required: true, description: '目标' }],
+            outputs: [{ name: 'text', type: 'text', description: '攻击面清单' }],
+          })
+          const agentB = await ensureAgent('验证员', {
+            goal: '对上游线索做去伪存真,给出可复现的验证步骤与风险结论。',
+            systemPrompt: '你是一名漏洞验证工程师。拒绝臆测,只输出可复现步骤与证据要求。',
+            inputs: [{ name: 'target', type: 'text', required: true }, { name: 'prior', type: 'text', required: false }],
+            outputs: [{ name: 'text', type: 'text' }],
+          })
+          const inputNode = emptyNode('input', { name: '范围', position: { x: 60, y: 180 }, fields: [{ name: 'target', type: 'text', required: true }] })
+          const nodeA = emptyNode('agent', { name: agentA.name, ref: agentA.id, position: { x: 360, y: 140 } })
+          const cond = emptyNode('condition', { name: '有高危?', position: { x: 660, y: 160 }, test: { kind: 'contains', value: '高危' } })
+          const nodeB = emptyNode('agent', { name: agentB.name, ref: agentB.id, position: { x: 940, y: 140 } })
+          const out = emptyNode('output', { name: '报告', position: { x: 1240, y: 170 }, fields: [{ name: 'text', type: 'text' }] })
+          const workflowDoc = {
+            name: '示例:Web 侦察闭环',
+            description: '输入范围 → 侦察 → 高危判断 → 验证 → 报告',
+            nodes: [inputNode, nodeA, cond, nodeB, out],
+            edges: [
+              { id: uid('edge'), from: { node: inputNode.id, port: 'target' }, to: { node: nodeA.id, port: 'target' }, condition: null },
+              { id: uid('edge'), from: { node: nodeA.id, port: 'text' }, to: { node: cond.id, port: 'in' }, condition: null },
+              { id: uid('edge'), from: { node: cond.id, port: 'pass' }, to: { node: nodeB.id, port: 'prior' }, condition: null },
+              { id: uid('edge'), from: { node: nodeB.id, port: 'text' }, to: { node: out.id, port: 'text' }, condition: null },
+            ],
+          }
+          const saved = await api('POST', '/workflows', workflowDoc)
+          const state = await refresh()
+          setCatalog(state)
+          setWorkflow(clone(saved))
+          setView({ x: 40, y: 40, zoom: 0.75 })
+          history.current = []
+        } catch (err) {
+          setError(`生成示例失败: ${err.message}`)
+        }
+      }, [catalog, refresh])
+
+      const saveDefinition = useCallback(async (kind, doc) => {
+        const collection = kind === 'agent' ? 'agents' : 'teams'
+        const exists = catalog ? catalog[collection].some((item) => item.id === doc.id) : false
+        const saved = exists
+          ? await api('PUT', `/${collection}/${encodeURIComponent(doc.id)}`, doc)
+          : await api('POST', `/${collection}`, doc)
+        setCatalog((current) => {
+          if (!current) return current
+          const items = current[collection].some((item) => item.id === saved.id)
+            ? current[collection].map((item) => (item.id === saved.id ? saved : item))
+            : [saved, ...current[collection]]
+          return { ...current, [collection]: items }
+        })
+        return saved
+      }, [catalog])
+
+      if (!catalog) {
+        return h('div', { className: 'nr-root' },
+          h('div', { className: 'nr-top' }, h('span', { className: 'nr-title' }, 'Nightriad 编排器'), h('span', { className: 'nr-spacer' }),
+            h(Btn, { variant: 'ghost', onClick: props.onClose }, '关闭')),
+          h('div', { style: { padding: 24 } }, error ? h('div', { className: 'nr-banner' }, error) : '加载中…'))
+      }
+
+      const selectedNode = workflow ? workflow.nodes.find((node) => node.id === selection.nodes[0]) : null
+      const selectedEdge = workflow && selection.edge ? workflow.edges.find((edge) => edge.id === selection.edge) : null
+
+      return h(
+        'div',
+        { className: 'nr-root' },
+        h(TopBar, {
+          workflow,
+          catalog,
+          saveState,
+          run,
+          running,
+          canUndo: history.current.length > 0,
+          onSelectWorkflow: (id) => {
+            if (running) {
+              flash('运行中,结束后再切换工作流')
+              return
+            }
+            const target = catalog.workflows.find((w) => w.id === id)
+            if (!target) return
+            setWorkflow(clone(target))
+            setSelection({ nodes: [], edge: null })
+            setRun(null)
+            setError('')
+            history.current = []
+          },
+          onRename: (name) => mutate((draft) => { draft.name = name; return draft }),
+          onNew: createWorkflow,
+          onDelete: deleteWorkflow,
+          onUndo: undo,
+          onRun: openRunDialog,
+          onCancel: cancelRun,
+          onHistory: () => setModal({ type: 'history' }),
+          onClose: props.onClose,
+        }),
+        h(
+          'div',
+          { className: 'nr-body' },
+          h(Palette, {
+            catalog,
+            workflow,
+            running,
+            onAddNode: addNode,
+            onNewAgent: () => setModal({ type: 'agent', draft: null }),
+            onNewTeam: () => setModal({ type: 'team', draft: null }),
+            onEditAgent: (id) => setModal({ type: 'agent', id }),
+            onEditTeam: (id) => setModal({ type: 'team', id }),
+            onExample: seedExample,
+          }),
+          h(
+            'div',
+            { className: 'nr-center' },
+            error
+              ? h('div', { className: 'nr-banner overlay' }, h('div', null, error),
+                h('div', { style: { marginTop: 4 } }, h(Btn, { variant: 'ghost', onClick: () => setError('') }, '知道了')))
+              : null,
+            workflow
+              ? h(Canvas, {
+                workflow,
+                defs,
+                selection,
+                setSelection,
+                run,
+                view,
+                setView,
+                onMoveNodes: (updates) => mutate((draft) => {
+                  const map = new Map(updates.map((u) => [u.id, u.position]))
+                  draft.nodes = draft.nodes.map((node) => (map.has(node.id) ? { ...node, position: map.get(node.id) } : node))
+                  return draft
+                }, { silent: true }),
+                onConnect: connect,
+                onOpenDefinition: (node) => {
+                  if (node.type === 'agent') setModal({ type: 'agent', id: node.ref })
+                  else if (node.type === 'team') setModal({ type: 'team', id: node.ref })
+                },
+              })
+              : h('div', { style: { flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 } },
+                h('div', { style: { textAlign: 'center', maxWidth: 440 } },
+                  h('div', { style: { fontSize: 15, fontWeight: 600, marginBottom: 8 } }, '还没有工作流'),
+                  h('div', { className: 'nr-empty' }, '工作流是一张图:输入 → agent / team → 条件分支 → 输出。先建一个空图,或直接生成示例。'),
+                  h('div', { style: { display: 'flex', gap: 8, justifyContent: 'center', marginTop: 12 } },
+                    h(Btn, { variant: 'primary', onClick: createWorkflow }, '新建工作流'),
+                    h(Btn, { onClick: seedExample }, '生成示例')))),
+            run ? h(RunBar, { run, tab: bottomTab, setTab: setBottomTab, onCancel: cancelRun }) : null,
+            notice ? h('div', { className: 'nr-toast' }, notice) : null,
+          ),
+          h(Inspector, {
+            workflow,
+            defs,
+            selectedNode,
+            selectedEdge,
+            run,
+            onUpdateNode: updateNode,
+            onUpdateEdge: updateEdge,
+            onRemove: removeSelection,
+            onDeleteNode: (id) => {
+              mutate((draft) => {
+                draft.nodes = draft.nodes.filter((node) => node.id !== id)
+                draft.edges = draft.edges.filter((edge) => edge.from.node !== id && edge.to.node !== id)
+                return draft
+              })
+              setSelection({ nodes: [], edge: null })
+            },
+            onOpenDefinition: (node) => {
+              if (node.type === 'agent') setModal({ type: 'agent', id: node.ref })
+              else if (node.type === 'team') setModal({ type: 'team', id: node.ref })
+            },
+            onRenameWorkflow: (name) => mutate((draft) => { draft.name = name; return draft }),
+            onSetDescription: (description) => mutate((draft) => { draft.description = description; return draft }),
+            onRun: openRunDialog,
+            dataDir: defs.dataDir,
+          }),
+        ),
+        modal && modal.type === 'agent'
+          ? h(AgentEditor, {
+            defs,
+            initialId: modal.id,
+            onClose: () => setModal(null),
+            onSave: async (doc) => {
+              await saveDefinition('agent', doc)
+              setModal(null)
+            },
+            onDelete: async (id) => {
+              const refs = (catalog.workflows || []).filter((wf) => wf.nodes.some((node) => node.type === 'agent' && node.ref === id))
+              const teams = (catalog.teams || []).filter((team) => team.members.includes(id))
+              if (!window.confirm(`删除这个 agent?\n被 ${refs.length} 张图、${teams.length} 个 team 引用;删除后这些节点会失效。`)) return
+              await api('DELETE', `/agents/${encodeURIComponent(id)}?force=1`)
+              const state = await refresh()
+              setCatalog(state)
+              setModal(null)
+            },
+          })
+          : null,
+        modal && modal.type === 'team'
+          ? h(TeamEditor, {
+            defs,
+            initialId: modal.id,
+            onClose: () => setModal(null),
+            onSave: async (doc) => {
+              await saveDefinition('team', doc)
+              setModal(null)
+            },
+            onDelete: async (id) => {
+              const refs = (catalog.workflows || []).filter((wf) => wf.nodes.some((node) => node.type === 'team' && node.ref === id))
+              if (!window.confirm(`删除这个 team?\n被 ${refs.length} 张图引用;删除后这些节点会失效。`)) return
+              await api('DELETE', `/teams/${encodeURIComponent(id)}?force=1`)
+              const state = await refresh()
+              setCatalog(state)
+              setModal(null)
+            },
+          })
+          : null,
+        modal && modal.type === 'run'
+          ? h(RunDialog, {
+            fields: modal.fields,
+            onClose: () => setModal(null),
+            onStart: (inputs) => {
+              setModal(null)
+              startRun(inputs)
+            },
+          })
+          : null,
+        modal && modal.type === 'history'
+          ? h(HistoryDialog, {
+            runs: defs.runs || [],
+            onClose: () => setModal(null),
+            onOpen: async (id) => {
+              try {
+                const detail = await api('GET', `/runs/${encodeURIComponent(id)}`)
+                setRun(detail)
+                setModal(null)
+                setBottomTab('summary')
+              } catch (err) {
+                setError(err.message)
+              }
+            },
+          })
+          : null,
+      )
+    }
+
+    // ---------------------------------------------------------------- top bar
+
+    function TopBar(props) {
+      const { workflow, catalog, saveState, run, running, canUndo } = props
+      const saveLabel = saveState === 'saving' ? '保存中…' : saveState === 'saved' ? '已保存' : saveState === 'error' ? '保存失败' : ''
+      return h(
+        'div',
+        { className: 'nr-top' },
+        h('span', { className: 'nr-title' }, 'Nightriad 编排器'),
+        catalog.workflows.length > 0
+          ? h(Select, {
+            value: workflow ? workflow.id : '',
+            style: { width: 190 },
+            disabled: running,
+            options: catalog.workflows.map((w) => ({ value: w.id, label: w.name || w.id })),
+            onChange: (e) => props.onSelectWorkflow(e.target.value),
+          })
+          : null,
+        workflow
+          ? h(TextInput, {
+            value: workflow.name,
+            style: { width: 210 },
+            placeholder: '工作流名称',
+            onChange: (e) => props.onRename(e.target.value),
+          })
+          : null,
+        saveLabel ? h('span', { className: 'nr-mini' }, saveLabel) : null,
+        h('div', { className: 'nr-spacer' }),
+        canUndo ? h(Btn, { variant: 'ghost', onClick: props.onUndo, title: '撤销 (Ctrl+Z)' }, '撤销') : null,
+        run && run.status === 'running'
+          ? h(Btn, { variant: 'danger', onClick: props.onCancel }, '取消运行')
+          : null,
+        h(Btn, { onClick: props.onHistory }, '运行历史'),
+        h(Btn, { onClick: props.onNew }, '新建'),
+        workflow ? h(Btn, { variant: 'danger', onClick: props.onDelete }, '删除') : null,
+        h(Btn, { variant: 'primary', onClick: props.onRun, disabled: !workflow || running }, running ? '运行中…' : '运行'),
+        h(Btn, { variant: 'ghost', onClick: props.onClose, title: '关闭 (Esc)' }, '关闭'),
+      )
+    }
+
+    // ---------------------------------------------------------------- palette
+
+    function Palette(props) {
+      const { catalog, workflow, running } = props
+      const disabled = !workflow
+      const add = (type, patch) => {
+        if (disabled) return
+        props.onAddNode(type, patch)
+      }
+      return h(
+        'div',
+        { className: 'nr-left' },
+        h('div', null,
+          h('div', { className: 'nr-sec' }, '节点'),
+          disabled ? h('div', { className: 'nr-mini', style: { marginBottom: 6 } }, '先新建或选择一张工作流') : null,
+          h('div', { className: 'nr-pal' },
+            ['agent', 'team', 'condition', 'input', 'output'].map((type) =>
+              h('div', {
+                key: type,
+                className: `nr-pal-item${disabled ? ' disabled' : ''}`,
+                onClick: () => add(type),
+                title: disabled ? '先新建工作流' : `添加${NODE_META[type].label}节点`,
+              },
+                h('span', { className: 'nr-dot', style: { background: NODE_META[type].color } }),
+                h('span', null, `${NODE_META[type].label} 节点`)))),
+        ),
+        h('div', null,
+          h('div', { className: 'nr-sec' }, '定义库 · Agent'),
+          h('div', { className: 'nr-list' },
+            catalog.agents.length === 0 ? h('div', { className: 'nr-empty' }, '还没有 agent 定义,先新建一个,写清提示词与端口。') : null,
+            catalog.agents.map((agent) =>
+              h('div', { key: agent.id, className: 'nr-item' },
+                h('span', { className: 'nr-dot', style: { background: NODE_META.agent.color } }),
+                h('span', {
+                  className: 'nr-item-name',
+                  title: `${agent.goal || agent.id}(点击放入画布)`,
+                  onClick: () => add('agent', { ref: agent.id, name: agent.name }),
+                }, agent.name || agent.id),
+                h('span', { className: 'nr-item-actions' },
+                  h(Btn, { variant: 'ghost', title: '放入画布', onClick: () => add('agent', { ref: agent.id, name: agent.name }) }, '＋'),
+                  h(Btn, { variant: 'ghost', title: '编辑定义', onClick: () => props.onEditAgent(agent.id) }, '✎'))))),
+          h('div', { style: { marginTop: 6 } }, h(Btn, { variant: 'ghost', onClick: props.onNewAgent }, '+ 新建 Agent')),
+        ),
+        h('div', null,
+          h('div', { className: 'nr-sec' }, '定义库 · Team'),
+          h('div', { className: 'nr-list' },
+            catalog.teams.length === 0 ? h('div', { className: 'nr-empty' }, 'team 由多个 agent 组合而成。') : null,
+            catalog.teams.map((team) =>
+              h('div', { key: team.id, className: 'nr-item' },
+                h('span', { className: 'nr-dot', style: { background: NODE_META.team.color } }),
+                h('span', {
+                  className: 'nr-item-name',
+                  title: `${PATTERN_LABEL[team.pattern] || team.pattern}(点击放入画布)`,
+                  onClick: () => add('team', { ref: team.id, name: team.name }),
+                }, team.name || team.id),
+                h('span', { className: 'nr-item-actions' },
+                  h(Btn, { variant: 'ghost', title: '放入画布', onClick: () => add('team', { ref: team.id, name: team.name }) }, '＋'),
+                  h(Btn, { variant: 'ghost', title: '编辑定义', onClick: () => props.onEditTeam(team.id) }, '✎'))))),
+          h('div', { style: { marginTop: 6 } }, h(Btn, { variant: 'ghost', onClick: props.onNewTeam }, '+ 新建 Team')),
+        ),
+        h('div', { style: { marginTop: 'auto' } },
+          h('div', { className: 'nr-sec' }, '操作提示'),
+          h('div', { className: 'nr-empty' },
+            h('div', null, '空格区域拖拽 = 平移,滚轮 = 缩放'),
+            h('div', null, '拖端口画线,Delete 删除选中'),
+            h('div', null, 'Ctrl+Z 撤销,双击节点看定义'),
+            workflow ? h('div', { style: { marginTop: 6 } }, `${workflow.nodes.length} 节点 / ${workflow.edges.length} 条边`) : null),
+          h('div', { style: { marginTop: 6 } }, h(Btn, { variant: 'ghost', onClick: props.onExample, disabled: running }, '生成示例工作流')),
+        ),
+      )
+    }
+
+    // ---------------------------------------------------------------- canvas
+
+    function Canvas(props) {
+      const { workflow, defs, selection, setSelection, run, view, setView } = props
+      const canvasRef = useRef(null)
+      const drag = useRef(null)
+      const [link, setLink] = useState(null)
+      const [panning, setPanning] = useState(false)
+
+      const geometry = useMemo(() => {
+        const map = new Map()
+        for (const node of workflow.nodes) map.set(node.id, nodeGeometry(node, defs))
+        return map
+      }, [workflow.nodes, defs])
+
+      const nodeById = useMemo(() => new Map(workflow.nodes.map((n) => [n.id, n])), [workflow.nodes])
+
+      const screenToWorld = useCallback((clientX, clientY) => {
+        const rect = canvasRef.current.getBoundingClientRect()
+        return {
+          x: (clientX - rect.left - view.x) / view.zoom,
+          y: (clientY - rect.top - view.y) / view.zoom,
+        }
+      }, [view])
+
+      useEffect(() => {
+        const element = canvasRef.current
+        if (!element) return undefined
+        const onWheel = (event) => {
+          event.preventDefault()
+          const rect = element.getBoundingClientRect()
+          const px = event.clientX - rect.left
+          const py = event.clientY - rect.top
+          const factor = Math.exp(-event.deltaY * 0.0015)
+          const nextZoom = Math.min(2.2, Math.max(0.25, view.zoom * factor))
+          const worldX = (px - view.x) / view.zoom
+          const worldY = (py - view.y) / view.zoom
+          setView({ x: px - worldX * nextZoom, y: py - worldY * nextZoom, zoom: nextZoom })
+        }
+        element.addEventListener('wheel', onWheel, { passive: false })
+        return () => element.removeEventListener('wheel', onWheel)
+      }, [view, setView])
+
+      const startLink = (nodeId, role, portName, pointerEvent) => {
+        const node = nodeById.get(nodeId)
+        const geo = geometry.get(nodeId)
+        if (!node || !geo) return
+        const ports = role === 'out' ? geo.ports.outputs : geo.ports.inputs
+        const index = ports.findIndex((p) => p.name === portName)
+        const port = ports[index]
+        if (!port) return
+        const point = portPoint(node, geo, role, index)
+        drag.current = {
+          mode: 'link',
+          dir: role === 'out' ? 'out' : 'in',
+          node: nodeId,
+          port: portName,
+          type: port.type || 'any',
+          point,
+        }
+        setLink({ dir: role === 'out' ? 'out' : 'in', point, cursor: point })
+        capturePointer(canvasRef.current, pointerEvent.pointerId)
+      }
+
+      const onPointerDown = (event) => {
+        if (event.button === 1 || (event.button === 0 && event.altKey)) {
+          drag.current = { mode: 'pan', start: { x: event.clientX, y: event.clientY }, view: { ...view } }
+          setPanning(true)
+          capturePointer(canvasRef.current, event.pointerId)
+          return
+        }
+        if (event.button !== 0) return
+        const port = event.target.closest ? event.target.closest('[data-port]') : null
+        if (port) {
+          startLink(port.getAttribute('data-node'), port.getAttribute('data-role'), port.getAttribute('data-port'), event)
+          return
+        }
+        const nodeEl = event.target.closest ? event.target.closest('[data-node-id]') : null
+        if (nodeEl) {
+          const nodeId = nodeEl.getAttribute('data-node-id')
+          const already = selection.nodes.includes(nodeId)
+          const nodes = event.shiftKey
+            ? (already ? selection.nodes.filter((id) => id !== nodeId) : [...selection.nodes, nodeId])
+            : (already ? selection.nodes : [nodeId])
+          setSelection({ nodes, edge: null })
+          const start = screenToWorld(event.clientX, event.clientY)
+          const origin = new Map()
+          for (const id of nodes) {
+            const node = nodeById.get(id)
+            if (node) origin.set(id, { x: node.position.x, y: node.position.y })
+          }
+          drag.current = { mode: 'node', start, origin }
+          capturePointer(canvasRef.current, event.pointerId)
+          return
+        }
+        const edgeEl = event.target.closest ? event.target.closest('[data-edge-id]') : null
+        if (edgeEl) {
+          setSelection({ nodes: [], edge: edgeEl.getAttribute('data-edge-id') })
+          return
+        }
+        drag.current = { mode: 'pan', start: { x: event.clientX, y: event.clientY }, view: { ...view } }
+        setSelection({ nodes: [], edge: null })
+        setPanning(true)
+        capturePointer(canvasRef.current, event.pointerId)
+      }
+
+      const onPointerMove = (event) => {
+        const state = drag.current
+        if (!state) return
+        if (state.mode === 'pan') {
+          setView({
+            x: state.view.x + (event.clientX - state.start.x),
+            y: state.view.y + (event.clientY - state.start.y),
+            zoom: state.view.zoom,
+          })
+        } else if (state.mode === 'node') {
+          const point = screenToWorld(event.clientX, event.clientY)
+          const dx = point.x - state.start.x
+          const dy = point.y - state.start.y
+          const updates = []
+          for (const [id, origin] of state.origin) {
+            updates.push({ id, position: { x: Math.round(origin.x + dx), y: Math.round(origin.y + dy) } })
+          }
+          props.onMoveNodes(updates)
+        } else if (state.mode === 'link') {
+          const point = screenToWorld(event.clientX, event.clientY)
+          setLink({ dir: state.dir, point: state.point, cursor: point, type: state.type })
+        }
+      }
+
+      const findCompatPort = (clientX, clientY, role) => {
+        if (!link) return null
+        const want = link.type
+        const elements = document.elementsFromPoint(clientX, clientY)
+        const ports = []
+        for (const el of elements) {
+          const portEl = el.closest ? el.closest('[data-port]') : null
+          if (portEl && portEl.getAttribute('data-role') === role) ports.push(portEl)
+        }
+        for (const portEl of ports) {
+          const type = portType(portEl.getAttribute('data-node'), role === 'in' ? 'out' : 'in', portEl.getAttribute('data-port'))
+          if (compatibleTypes(want, type)) return portEl
+        }
+        const nodeEl = elements.map((el) => (el.closest ? el.closest('[data-node-id]') : null)).find(Boolean)
+        if (nodeEl) {
+          const nodeId = nodeEl.getAttribute('data-node-id')
+          const geo = geometry.get(nodeId)
+          if (geo) {
+            const candidates = role === 'in' ? geo.ports.inputs : geo.ports.outputs
+            for (const candidate of candidates) {
+              if (compatibleTypes(want, candidate.type)) {
+                return { getAttribute: (name) => (name === 'data-node' ? nodeId : name === 'data-port' ? candidate.name : null) }
+              }
+            }
+          }
+        }
+        return null
+      }
+
+      const portType = (nodeId, role, portName) => {
+        const geo = nodeId ? geometry.get(nodeId) : null
+        if (!geo) return 'any'
+        const list = role === 'in' ? geo.ports.inputs : geo.ports.outputs
+        const port = list.find((p) => p.name === portName)
+        return port ? port.type || 'any' : 'any'
+      }
+
+      const onPointerUp = (event) => {
+        const state = drag.current
+        drag.current = null
+        setPanning(false)
+        if (state && state.mode === 'link') {
+          if (state.dir === 'out') {
+            const target = findCompatPort(event.clientX, event.clientY, 'in')
+            if (target) props.onConnect({ node: state.node, port: state.port }, { node: target.getAttribute('data-node'), port: target.getAttribute('data-port') })
+          } else {
+            const source = findCompatPort(event.clientX, event.clientY, 'out')
+            if (source) props.onConnect({ node: source.getAttribute('data-node'), port: source.getAttribute('data-port') }, { node: state.node, port: state.port })
+          }
+          setLink(null)
+        }
+      }
+
+      const fit = () => {
+        if (workflow.nodes.length === 0) {
+          setView({ x: 40, y: 40, zoom: 1 })
+          return
+        }
+        let minX = Infinity
+        let minY = Infinity
+        let maxX = -Infinity
+        let maxY = -Infinity
+        for (const node of workflow.nodes) {
+          const geo = geometry.get(node.id)
+          minX = Math.min(minX, node.position.x)
+          minY = Math.min(minY, node.position.y)
+          maxX = Math.max(maxX, node.position.x + geo.width)
+          maxY = Math.max(maxY, node.position.y + geo.height)
+        }
+        const rect = canvasRef.current.getBoundingClientRect()
+        const padding = 60
+        const zoom = Math.min(1.4, Math.max(0.25, Math.min(
+          (rect.width - padding * 2) / Math.max(1, maxX - minX),
+          (rect.height - padding * 2) / Math.max(1, maxY - minY),
+        )))
+        setView({
+          x: padding - minX * zoom + (rect.width - padding * 2 - (maxX - minX) * zoom) / 2,
+          y: padding - minY * zoom + (rect.height - padding * 2 - (maxY - minY) * zoom) / 2,
+          zoom,
+        })
+      }
+
+      const compatible = (nodeId, role, portName) => {
+        if (!link) return false
+        if (role === link.dir) return false
+        if (nodeId === link.node) return false
+        return compatibleTypes(link.type, portType(nodeId, role, portName))
+      }
+
+      const edgeElements = []
+      for (const edge of workflow.edges) {
+        const fromNode = nodeById.get(edge.from.node)
+        const toNode = nodeById.get(edge.to.node)
+        if (!fromNode || !toNode) continue
+        const fromGeo = geometry.get(fromNode.id)
+        const toGeo = geometry.get(toNode.id)
+        const fromIndex = fromGeo.ports.outputs.findIndex((p) => p.name === edge.from.port)
+        const toIndex = toGeo.ports.inputs.findIndex((p) => p.name === edge.to.port)
+        if (fromIndex < 0 || toIndex < 0) continue
+        const from = portPoint(fromNode, fromGeo, 'out', fromIndex)
+        const to = portPoint(toNode, toGeo, 'in', toIndex)
+        const selected = selection.edge === edge.id
+        const path = edgePath(from, to)
+        edgeElements.push(h('g', { key: edge.id },
+          h('path', { className: 'nr-edge-hit', d: path, 'data-edge-id': edge.id }),
+          h('path', {
+            className: `nr-edge${selected ? ' sel' : ''}${edge.condition && edge.condition.kind !== 'always' ? ' conditional' : ''}`,
+            d: path,
+          })))
+      }
+
+      return h(
+        'div',
+        {
+          ref: canvasRef,
+          className: `nr-canvas${panning ? ' panning' : ''}${link ? ' linking' : ''}`,
+          onPointerDown,
+          onPointerMove,
+          onPointerUp,
+          onPointerCancel: onPointerUp,
+          onDoubleClick: (event) => {
+            const nodeEl = event.target.closest ? event.target.closest('[data-node-id]') : null
+            if (nodeEl) {
+              const node = nodeById.get(nodeEl.getAttribute('data-node-id'))
+              if (node) props.onOpenDefinition(node)
+            }
+          },
+          style: {
+            backgroundPosition: `${view.x}px ${view.y}px`,
+            backgroundSize: `${24 * view.zoom}px ${24 * view.zoom}px`,
+          },
+        },
+        h('div', { className: 'nr-world', style: { transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` } },
+          h('svg', { className: 'nr-edges', width: 1, height: 1 },
+            edgeElements,
+            link
+              ? h('path', {
+                className: 'nr-edge',
+                d: edgePath(link.point, link.cursor),
+                style: { stroke: 'var(--dsw-alias-brand-primary)', strokeDasharray: '4 4' },
+              })
+              : null),
+          workflow.nodes.map((node) =>
+            h(NodeCard, {
+              key: node.id,
+              node,
+              geo: geometry.get(node.id),
+              defs,
+              selected: selection.nodes.includes(node.id),
+              runState: run && run.nodes ? run.nodes[node.id] : null,
+              isCompatible: (role, portName) => compatible(node.id, role, portName),
+            }))),
+        h('div', { style: { position: 'absolute', right: 12, bottom: 12, display: 'flex', gap: 6 } },
+          h(Btn, { onClick: fit, title: '适应画布' }, '适配'),
+          h(Btn, { onClick: () => setView({ x: 40, y: 40, zoom: 1 }) }, '100%'),
+          h('span', { className: 'nr-chip' }, `${Math.round(view.zoom * 100)}%`)),
+      )
+    }
+
+    function NodeCard(props) {
+      const { node, geo, defs, selected, runState, isCompatible } = props
+      const meta = NODE_META[node.type] || NODE_META.agent
+      const statusClass = runState && runState.status && runState.status !== 'pending' ? runState.status : ''
+      const agent = node.type === 'agent' ? defs.agents.find((a) => a.id === node.ref) : null
+      const team = node.type === 'team' ? defs.teams.find((t) => t.id === node.ref) : null
+      const subtitle =
+        node.type === 'agent' ? (agent ? agent.name : '未绑定 agent,请在右侧选择')
+          : node.type === 'team' ? (team ? `${team.name} · ${PATTERN_LABEL[team.pattern] || team.pattern}` : '未绑定 team,请在右侧选择')
+            : node.type === 'condition' ? describeCondition(node.test)
+              : `${(node.fields || []).length} 个字段`
+      const statusText = runState && runState.status && runState.status !== 'pending'
+        ? `${statusLabel(runState.status)}${runState.error ? ' · ' + runState.error.slice(0, 36) : ''}`
+        : subtitle
+      return h(
+        'div',
+        {
+          className: `nr-node${selected ? ' sel' : ''}${statusClass ? ' ' + statusClass : ''}`,
+          'data-node-id': node.id,
+          style: { left: node.position.x, top: node.position.y, width: geo.width, height: geo.height },
+        },
+        h('div', { className: 'nr-node-head', style: { background: `color-mix(in srgb, ${meta.color} 12%, transparent)` } },
+          h('span', { className: 'nr-node-kind', style: { color: meta.color, background: `color-mix(in srgb, ${meta.color} 18%, transparent)` } }, meta.label),
+          h('span', { className: 'nr-node-name', title: node.name }, node.name || node.id)),
+        h('div', { className: 'nr-node-body' },
+          h('div', { className: 'nr-col' },
+            geo.ports.inputs.map((port) =>
+              h('div', { key: `in-${port.name}`, className: 'nr-row', style: { position: 'relative' } },
+                h('span', {
+                  className: `nr-port in${isCompatible('in', port.name) ? ' compat' : ''}`,
+                  style: { top: '50%', transform: 'translateY(-50%)' },
+                  'data-node': node.id,
+                  'data-port': port.name,
+                  'data-role': 'in',
+                  title: `输入 ${port.name}`,
+                }),
+                port.name))),
+          h('div', { className: 'nr-col out' },
+            geo.ports.outputs.map((port) =>
+              h('div', { key: `out-${port.name}`, className: 'nr-row', style: { justifyContent: 'flex-end', position: 'relative' } },
+                port.name,
+                h('span', {
+                  className: `nr-port out${isCompatible('out', port.name) ? ' compat' : ''}`,
+                  style: { top: '50%', transform: 'translateY(-50%)' },
+                  'data-node': node.id,
+                  'data-port': port.name,
+                  'data-role': 'out',
+                  title: `输出 ${port.name}`,
+                }))))),
+        h('div', { className: 'nr-status', style: { position: 'absolute', left: 0, right: 0, bottom: 2 } }, statusText),
+      )
+    }
+
+    // ---------------------------------------------------------------- inspector
+
+    function Inspector(props) {
+      const { workflow, selectedNode, selectedEdge } = props
+      if (!workflow) return h('div', { className: 'nr-right' }, h('div', { className: 'nr-empty' }, '没有选中的工作流'))
+      return h(
+        'div',
+        { className: 'nr-right' },
+        selectedEdge
+          ? h(EdgeInspector, { edge: selectedEdge, workflow, defs: props.defs, onUpdate: (patch) => props.onUpdateEdge(selectedEdge.id, patch), onRemove: props.onRemove })
+          : selectedNode
+            ? h(NodeInspector, {
+              node: selectedNode,
+              workflow,
+              defs: props.defs,
+              run: props.run,
+              onUpdate: (patch) => props.onUpdateNode(selectedNode.id, patch),
+              onRemove: () => props.onDeleteNode(selectedNode.id),
+              onOpenDefinition: () => props.onOpenDefinition(selectedNode),
+            })
+            : h(WorkflowInspector, {
+              workflow,
+              defs: props.defs,
+              run: props.run,
+              onRename: props.onRenameWorkflow,
+              onSetDescription: props.onSetDescription,
+              onRun: props.onRun,
+              dataDir: props.dataDir,
+            }),
+      )
+    }
+
+    function WorkflowInspector(props) {
+      const { workflow, defs, run } = props
+      const errors = useMemo(() => {
+        const out = []
+        const nodeIds = new Set(workflow.nodes.map((n) => n.id))
+        for (const node of workflow.nodes) {
+          if ((node.type === 'agent' || node.type === 'team') && !node.ref) out.push(`节点「${node.name}」未绑定定义`)
+          if (node.type === 'agent' && node.ref && !defs.agents.some((a) => a.id === node.ref)) out.push(`agent 不存在: ${node.ref}`)
+          if (node.type === 'team' && node.ref && !defs.teams.some((t) => t.id === node.ref)) out.push(`team 不存在: ${node.ref}`)
+        }
+        for (const edge of workflow.edges) {
+          if (!nodeIds.has(edge.from.node) || !nodeIds.has(edge.to.node)) out.push(`悬空连线: ${edge.id}`)
+        }
+        return out
+      }, [workflow, defs])
+      return h(
+        React.Fragment,
+        null,
+        h('div', { className: 'nr-sec' }, '工作流'),
+        h(Field, { label: '名称' }, h(TextInput, { value: workflow.name, onChange: (e) => props.onRename(e.target.value) })),
+        h(Field, { label: '描述' }, h(TextArea, { value: workflow.description || '', onChange: (e) => props.onSetDescription(e.target.value), placeholder: '这张图解决什么问题' })),
+        h('div', { style: { display: 'flex', gap: 8 } },
+          h('div', { className: 'nr-chip' }, `${workflow.nodes.length} 节点`),
+          h('div', { className: 'nr-chip' }, `${workflow.edges.length} 条边`)),
+        errors.length > 0
+          ? h('div', { className: 'nr-banner' }, errors.map((message) => h('div', { key: message }, message)))
+          : h('div', { className: 'nr-mini' }, '结构校验通过,可以运行'),
+        h(Btn, { variant: 'primary', onClick: props.onRun }, '运行工作流'),
+        run
+          ? h('div', null,
+            h('div', { className: 'nr-sec', style: { marginTop: 10 } }, '最近一次运行'),
+            h('div', { className: 'nr-mini' }, `${run.workflowName} · ${statusLabel(run.status)} · ${fmtTime(run.startedAt)}`),
+            run.outputs && run.outputs.text ? h('div', { className: 'nr-scroll', style: { marginTop: 6 } }, h('div', { className: 'nr-mono' }, String(run.outputs.text).slice(0, 4000))) : null)
+          : null,
+        h('div', { className: 'nr-hr' }),
+        h('div', { className: 'nr-sec' }, '数据目录'),
+        h('div', { className: 'nr-mono', style: { wordBreak: 'break-all' } }, props.dataDir || '—'),
+      )
+    }
+
+    function NodeInspector(props) {
+      const { node, defs, run } = props
+      const meta = NODE_META[node.type] || NODE_META.agent
+      const ports = nodePortsClient(node, defs)
+      const runState = run && run.nodes ? run.nodes[node.id] : null
+      return h(
+        React.Fragment,
+        null,
+        h('div', { className: 'nr-sec' }, `${meta.label} 节点`),
+        h(Field, { label: '显示名' }, h(TextInput, { value: node.name || '', onChange: (e) => props.onUpdate({ name: e.target.value }) })),
+        node.type === 'agent' || node.type === 'team'
+          ? h(React.Fragment, null,
+            h(Field, { label: node.type === 'agent' ? '绑定的 agent' : '绑定的 team' },
+              h(Select, {
+                value: node.ref || '',
+                options: [{ value: '', label: '— 选择定义 —' }].concat(
+                  (node.type === 'agent' ? defs.agents : defs.teams).map((item) => ({ value: item.id, label: item.name || item.id })),
+                ),
+                onChange: (e) => props.onUpdate({ ref: e.target.value }),
+              })),
+            h(Btn, { onClick: props.onOpenDefinition, disabled: !node.ref }, '编辑定义(提示词 / 端口)'),
+            h(Field, { label: '节点级 goal 覆盖(留空则用定义)' },
+              h(TextArea, { value: (node.overrides && node.overrides.goal) || '', onChange: (e) => props.onUpdate({ overrides: { ...node.overrides, goal: e.target.value } }) })),
+            node.type === 'agent'
+              ? h(Field, { label: '节点级提示词覆盖' },
+                h(TextArea, { value: (node.overrides && node.overrides.systemPrompt) || '', onChange: (e) => props.onUpdate({ overrides: { ...node.overrides, systemPrompt: e.target.value } }) }))
+              : null)
+          : null,
+        node.type === 'condition'
+          ? h(ConditionEditor, { value: node.test, onChange: (test) => props.onUpdate({ test }) })
+          : null,
+        node.type === 'input' || node.type === 'output'
+          ? h(Field, { label: '字段' },
+            h(PortRows, {
+              value: node.fields,
+              showRequired: node.type === 'input',
+              onChange: (fields) => props.onUpdate({ fields }),
+            }))
+          : null,
+        runState && runState.status !== 'pending'
+          ? h('div', null,
+            h('div', { className: 'nr-hr' }),
+            h('div', { className: 'nr-sec' }, '本次运行'),
+            h('div', { style: { display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' } },
+              h(StatusPill, { status: runState.status }),
+              runState.endedAt ? h('span', { className: 'nr-mini' }, `${((runState.endedAt - runState.startedAt) / 1000).toFixed(1)}s`) : null,
+              runState.usage ? h('span', { className: 'nr-mini' }, `${runState.usage.inputTokens}/${runState.usage.outputTokens} tokens`) : null),
+            runState.error ? h('div', { className: 'nr-banner', style: { marginTop: 6 } }, runState.error) : null,
+            runState.outputs && runState.outputs.text
+              ? h('div', { className: 'nr-scroll', style: { marginTop: 6 } }, h('div', { className: 'nr-mono' }, String(runState.outputs.text).slice(0, 4000)))
+              : null)
+          : null,
+        h('div', { className: 'nr-hr' }),
+        h('div', { className: 'nr-sec' }, '端口'),
+        h('div', { className: 'nr-mini' }, `输入: ${ports.inputs.map((p) => p.name).join(', ') || '—'}`),
+        h('div', { className: 'nr-mini' }, `输出: ${ports.outputs.map((p) => p.name).join(', ') || '—'}`),
+        h('div', { className: 'nr-hr' }),
+        h(Btn, { variant: 'danger', onClick: props.onRemove }, '删除节点'),
+      )
+    }
+
+    function EdgeInspector(props) {
+      const { edge, workflow } = props
+      const from = workflow.nodes.find((n) => n.id === edge.from.node)
+      const to = workflow.nodes.find((n) => n.id === edge.to.node)
+      return h(
+        React.Fragment,
+        null,
+        h('div', { className: 'nr-sec' }, '连线'),
+        h('div', { className: 'nr-mini' }, `${from ? from.name : edge.from.node}.${edge.from.port} → ${to ? to.name : edge.to.node}.${edge.to.port}`),
+        h(ConditionEditor, {
+          value: edge.condition || { kind: 'always', value: '' },
+          onChange: (condition) => props.onUpdate({ condition: condition.kind === 'always' ? null : condition }),
+        }),
+        h(Btn, { variant: 'danger', onClick: props.onRemove }, '删除连线'),
+      )
+    }
+
+    function ConditionEditor(props) {
+      const value = props.value || { kind: 'always', value: '' }
+      const set = (patch) => props.onChange({ ...value, ...patch })
+      const emptyValue = value.kind !== 'always' && value.kind !== 'json-path' && !String(value.value || '').trim()
+      return h(
+        React.Fragment,
+        null,
+        h(Field, { label: '触发条件' },
+          h(Select, {
+            value: value.kind || 'always',
+            options: Object.keys(CONDITION_LABEL).map((kind) => ({ value: kind, label: CONDITION_LABEL[kind] })),
+            onChange: (e) => set({ kind: e.target.value }),
+          })),
+        value.kind !== 'always'
+          ? h(Field, { label: value.kind === 'json-path' ? 'JSON 路径' : '比较值' },
+            h(TextInput, {
+              value: value.kind === 'json-path' ? value.path || '' : value.value || '',
+              placeholder: value.kind === 'json-path' ? 'severity 或 result.items[0].level' : '用于比较的内容',
+              onChange: (e) => set(value.kind === 'json-path' ? { path: e.target.value } : { value: e.target.value }),
+            }))
+          : null,
+        value.kind === 'json-path'
+          ? h(React.Fragment, null,
+            h(Field, { label: '比较方式' },
+              h(Select, {
+                value: value.op || 'eq',
+                options: ['exists', 'eq', 'neq', 'gt', 'gte', 'lt', 'lte'].map((op) => ({ value: op, label: op })),
+                onChange: (e) => set({ op: e.target.value }),
+              })),
+            value.op !== 'exists'
+              ? h(Field, { label: '目标值' }, h(TextInput, { value: value.value || '', onChange: (e) => set({ value: e.target.value }) }))
+              : null)
+          : null,
+        emptyValue ? h('div', { className: 'nr-banner' }, '尚未填写比较值:当前条件对任何内容都成立。') : null,
+        h('div', { className: 'nr-mini', style: { marginTop: 4 } }, '条件只对上游输出做数据判定,不会执行任何代码。'),
+      )
+    }
+
+    // ---------------------------------------------------------------- run bar
+
+    function RunBar(props) {
+      const { run, tab, setTab } = props
+      const elapsed = ((run.endedAt || Date.now()) - run.startedAt) / 1000
+      const nodes = Object.values(run.nodes || {})
+      return h(
+        'div',
+        null,
+        h('div', { className: 'nr-bar' },
+          h(StatusPill, { status: run.status }),
+          h('span', { className: 'nr-mini' }, `${elapsed.toFixed(1)}s`),
+          run.usage ? h('span', { className: 'nr-mini' }, `tokens ${run.usage.inputTokens}/${run.usage.outputTokens}`) : null,
+          h('span', { className: 'nr-mini' }, run.workflowName || run.workflowId),
+          h('span', { className: 'nr-spacer' }),
+          h(Btn, { variant: 'ghost', onClick: () => setTab(tab === 'log' ? 'summary' : 'log') }, tab === 'log' ? '收起日志' : '日志'),
+          h(Btn, { variant: 'ghost', onClick: () => setTab(tab === 'outputs' ? 'summary' : 'outputs') }, '输出'),
+          run.status === 'running' ? h(Btn, { variant: 'danger', onClick: props.onCancel }, '取消') : null,
+        ),
+        tab === 'summary'
+          ? h('div', { className: 'nr-scroll', style: { maxHeight: 148, margin: '0 12px 8px' } },
+            h('table', { className: 'nr-table' },
+              h('tbody', null,
+                nodes.map((node) =>
+                  h('tr', { key: node.id },
+                    h('td', null, node.name || node.id),
+                    h('td', null, statusLabel(node.status)),
+                    h('td', null, node.endedAt ? `${((node.endedAt - node.startedAt) / 1000).toFixed(1)}s` : ''),
+                    h('td', { title: node.error || (node.outputs && node.outputs.text) || '' },
+                      String((node.outputs && node.outputs.text) || node.error || '').slice(0, 60)))))))
+          : null,
+        tab === 'log'
+          ? h('div', { className: 'nr-scroll', style: { maxHeight: 160, margin: '0 12px 8px' } },
+            (run.log || []).map((entry, index) =>
+              h('div', { key: index, className: 'nr-mono' }, `${fmtTime(entry.time)} ${entry.level} ${entry.node || ''} ${entry.message}`)))
+          : null,
+        tab === 'outputs'
+          ? h('div', { className: 'nr-scroll', style: { maxHeight: 200, margin: '0 12px 8px' } },
+            h('div', { className: 'nr-mono' }, JSON.stringify(run.outputs || {}, null, 2)))
+          : null,
+      )
+    }
+
+    // ---------------------------------------------------------------- dialogs
+
+    function RunDialog(props) {
+      const [values, setValues] = useState(() => {
+        const initial = {}
+        for (const { node, field } of props.fields) initial[`${node.id}:${field.name}`] = ''
+        return initial
+      })
+      const missing = props.fields.filter(({ node, field }) => field.required && !String(values[`${node.id}:${field.name}`] || '').trim())
+      const start = () => {
+        if (missing.length > 0) return
+        const inputs = {}
+        for (const { node, field } of props.fields) {
+          const value = values[`${node.id}:${field.name}`]
+          if (value) inputs[field.name] = value
+        }
+        props.onStart(inputs)
+      }
+      return h(Modal, {
+        title: '运行工作流',
+        onClose: props.onClose,
+        footer: h(React.Fragment, null,
+          h(Btn, { onClick: props.onClose }, '取消'),
+          h(Btn, { variant: 'primary', onClick: start, disabled: missing.length > 0 }, missing.length > 0 ? `请填写 ${missing.length} 个必填项` : '开始运行')),
+      },
+        props.fields.length === 0
+          ? h('div', { className: 'nr-empty' }, '这张图没有输入节点,可以直接运行。')
+          : props.fields.map(({ node, field }) =>
+            h(Field, { key: `${node.id}:${field.name}`, label: `${node.name || '输入'} · ${field.name}${field.required ? ' *' : ''}` },
+              h(TextArea, {
+                value: values[`${node.id}:${field.name}`],
+                'aria-invalid': Boolean(field.required && !String(values[`${node.id}:${field.name}`] || '').trim()),
+                placeholder: field.description || '输入内容',
+                onChange: (e) => setValues({ ...values, [`${node.id}:${field.name}`]: e.target.value }),
+              }))),
+      )
+    }
+
+    function HistoryDialog(props) {
+      return h(Modal, { title: '运行历史', onClose: props.onClose },
+        props.runs.length === 0
+          ? h('div', { className: 'nr-empty' }, '还没有运行记录。')
+          : h('div', { className: 'nr-list' },
+            props.runs.map((run) =>
+              h('div', { key: run.id, className: 'nr-item', onClick: () => props.onOpen(run.id) },
+                h(StatusPill, { status: run.status }),
+                h('span', { className: 'nr-item-name' }, run.workflowName || run.workflowId),
+                h('span', { className: 'nr-mini' }, fmtTime(run.startedAt))))),
+      )
+    }
+
+    function AgentEditor(props) {
+      const existing = props.initialId ? props.defs.agents.find((a) => a.id === props.initialId) : null
+      const [draft, setDraft] = useState(() => clone(existing || {
+        id: '',
+        name: '',
+        description: '',
+        goal: '',
+        systemPrompt: '',
+        instructions: '',
+        inputs: [{ name: 'text', type: 'text', required: false }],
+        outputs: [{ name: 'text', type: 'text' }],
+        outputFormat: 'text',
+        model: { provider: null, model: null, reasoningEffort: null, temperature: null, maxTokens: null },
+      }))
+      const [providers, setProviders] = useState([])
+      const [models, setModels] = useState([])
+      const [error, setError] = useState('')
+
+      useEffect(() => {
+        let cancelled = false
+        api('GET', '/models').then((data) => {
+          if (cancelled) return
+          setProviders(data.providers || [])
+          if (data.defaults && data.defaults.provider) {
+            api('GET', `/models?provider=${encodeURIComponent(data.defaults.provider)}`)
+              .then((more) => { if (!cancelled) setModels(more.models || []) })
+              .catch(() => {})
+          }
+        }).catch(() => {})
+        return () => { cancelled = true }
+      }, [])
+
+      const providerId = draft.model && draft.model.provider
+      useEffect(() => {
+        if (!providerId) return undefined
+        let cancelled = false
+        api('GET', `/models?provider=${encodeURIComponent(providerId)}`)
+          .then((data) => { if (!cancelled) setModels(data.models || []) })
+          .catch(() => { if (!cancelled) setModels([]) })
+        return () => { cancelled = true }
+      }, [providerId])
+
+      const save = async () => {
+        try {
+          setError('')
+          await props.onSave(draft)
+        } catch (err) {
+          setError(err.message)
+        }
+      }
+
+      return h(Modal, {
+        title: existing ? `编辑 Agent · ${existing.name}` : '新建 Agent',
+        onClose: props.onClose,
+        footer: h(React.Fragment, null,
+          existing ? h(Btn, { variant: 'danger', onClick: () => props.onDelete(existing.id) }, '删除') : null,
+          h(Btn, { onClick: props.onClose }, '取消'),
+          h(Btn, { variant: 'primary', onClick: save }, '保存')),
+      },
+        error ? h('div', { className: 'nr-banner' }, error) : null,
+        h('div', { className: 'nr-grid2' },
+          h(Field, { label: '名称' }, h(TextInput, { value: draft.name, onChange: (e) => setDraft({ ...draft, name: e.target.value }) })),
+          h(Field, { label: 'ID(可留空)' }, h(TextInput, { value: draft.id, placeholder: '根据名称生成', onChange: (e) => setDraft({ ...draft, id: e.target.value }) }))),
+        h(Field, { label: '目标 goal(会进入系统提示词)' }, h(TextArea, { value: draft.goal, placeholder: '这个 agent 要交付什么', onChange: (e) => setDraft({ ...draft, goal: e.target.value }) })),
+        h(Field, { label: '提示词 systemPrompt' }, h(TextArea, { value: draft.systemPrompt, style: { minHeight: 120 }, placeholder: '角色、纪律、输出风格', onChange: (e) => setDraft({ ...draft, systemPrompt: e.target.value }) })),
+        h(Field, { label: '补充执行要求(可选)' }, h(TextArea, { value: draft.instructions || '', onChange: (e) => setDraft({ ...draft, instructions: e.target.value }) })),
+        h('div', { className: 'nr-grid3' },
+          h(Field, { label: '输出格式' },
+            h(Select, {
+              value: draft.outputFormat || 'text',
+              options: [{ value: 'text', label: '文本' }, { value: 'json', label: 'JSON' }],
+              onChange: (e) => setDraft({ ...draft, outputFormat: e.target.value }),
+            })),
+          h(Field, { label: 'provider(继承默认)' },
+            h(Select, {
+              value: (draft.model && draft.model.provider) || '',
+              options: [{ value: '', label: '继承默认' }].concat(providers.map((p) => ({ value: p.id, label: p.name }))),
+              onChange: (e) => setDraft({ ...draft, model: { ...(draft.model || {}), provider: e.target.value || null, model: null } }),
+            })),
+          h(Field, { label: 'model(继承默认)' },
+            h(Select, {
+              value: (draft.model && draft.model.model) || '',
+              options: [{ value: '', label: '继承默认' }].concat(models.map((m) => ({ value: m.id, label: m.name }))),
+              onChange: (e) => setDraft({ ...draft, model: { ...(draft.model || {}), model: e.target.value || null } }),
+            }))),
+        h('div', { className: 'nr-grid2' },
+          h(Field, { label: 'temperature' }, h(TextInput, { type: 'number', step: '0.1', value: draft.model && draft.model.temperature !== null ? draft.model.temperature : '', onChange: (e) => setDraft({ ...draft, model: { ...(draft.model || {}), temperature: e.target.value === '' ? null : Number(e.target.value) } }) })),
+          h(Field, { label: 'maxTokens' }, h(TextInput, { type: 'number', value: draft.model && draft.model.maxTokens !== null ? draft.model.maxTokens : '', onChange: (e) => setDraft({ ...draft, model: { ...(draft.model || {}), maxTokens: e.target.value === '' ? null : Number(e.target.value) } }) }))),
+        h(Field, { label: '输入端口(连线的落点)' }, h(PortRows, { value: draft.inputs, showRequired: true, onChange: (inputs) => setDraft({ ...draft, inputs }) })),
+        h(Field, { label: '输出端口(连线的起点)' }, h(PortRows, { value: draft.outputs, onChange: (outputs) => setDraft({ ...draft, outputs }) })),
+      )
+    }
+
+    function TeamEditor(props) {
+      const existing = props.initialId ? props.defs.teams.find((t) => t.id === props.initialId) : null
+      const [draft, setDraft] = useState(() => clone(existing || {
+        id: '',
+        name: '',
+        description: '',
+        goal: '',
+        pattern: 'sequential',
+        members: [],
+        lead: '',
+        rounds: 1,
+        synthesis: 'lead',
+        inputs: [{ name: 'text', type: 'text', required: false }],
+        outputs: [{ name: 'text', type: 'text' }],
+      }))
+      const [error, setError] = useState('')
+      const toggleMember = (id) => {
+        const has = draft.members.includes(id)
+        const members = has ? draft.members.filter((m) => m !== id) : [...draft.members, id]
+        setDraft({ ...draft, members, lead: members.includes(draft.lead) ? draft.lead : '' })
+      }
+      const moveMember = (id, delta) => {
+        const index = draft.members.indexOf(id)
+        const target = index + delta
+        if (index < 0 || target < 0 || target >= draft.members.length) return
+        const members = [...draft.members]
+        members.splice(index, 1)
+        members.splice(target, 0, id)
+        setDraft({ ...draft, members })
+      }
+      const save = async () => {
+        try {
+          setError('')
+          await props.onSave(draft)
+        } catch (err) {
+          setError(err.message)
+        }
+      }
+      return h(Modal, {
+        title: existing ? `编辑 Team · ${existing.name}` : '新建 Team',
+        onClose: props.onClose,
+        footer: h(React.Fragment, null,
+          existing ? h(Btn, { variant: 'danger', onClick: () => props.onDelete(existing.id) }, '删除') : null,
+          h(Btn, { onClick: props.onClose }, '取消'),
+          h(Btn, { variant: 'primary', onClick: save }, '保存')),
+      },
+        error ? h('div', { className: 'nr-banner' }, error) : null,
+        h('div', { className: 'nr-grid2' },
+          h(Field, { label: '名称' }, h(TextInput, { value: draft.name, onChange: (e) => setDraft({ ...draft, name: e.target.value }) })),
+          h(Field, { label: 'ID(可留空)' }, h(TextInput, { value: draft.id, placeholder: '根据名称生成', onChange: (e) => setDraft({ ...draft, id: e.target.value }) }))),
+        h(Field, { label: '团队目标' }, h(TextArea, { value: draft.goal, onChange: (e) => setDraft({ ...draft, goal: e.target.value }) })),
+        h(Field, { label: '协作模式' },
+          h(Select, {
+            value: draft.pattern,
+            options: Object.keys(PATTERN_LABEL).map((pattern) => ({ value: pattern, label: PATTERN_LABEL[pattern] })),
+            onChange: (e) => setDraft({ ...draft, pattern: e.target.value }),
+          })),
+        draft.pattern === 'debate'
+          ? h(Field, { label: '辩论轮数' },
+            h(TextInput, { type: 'number', min: 1, max: 6, value: draft.rounds, onChange: (e) => setDraft({ ...draft, rounds: Number(e.target.value) || 1 }) }))
+          : null,
+        h('div', { className: 'nr-grid2' },
+          h(Field, { label: '协调者 lead' },
+            h(Select, {
+              value: draft.lead || '',
+              options: [{ value: '', label: '默认(最后一名成员)' }].concat(draft.members.map((id) => ({ value: id, label: (props.defs.agents.find((a) => a.id === id) || {}).name || id }))),
+              onChange: (e) => setDraft({ ...draft, lead: e.target.value }),
+            })),
+          h(Field, { label: '汇总方式' },
+            h(Select, {
+              value: draft.synthesis || 'lead',
+              options: [
+                { value: 'lead', label: '协调者汇总' },
+                { value: 'concat', label: '拼接全部' },
+                { value: 'merge-json', label: '合并 JSON' },
+              ],
+              onChange: (e) => setDraft({ ...draft, synthesis: e.target.value }),
+            }))),
+        h(Field, { label: '成员(按顺序执行)' },
+          props.defs.agents.length === 0
+            ? h('div', { className: 'nr-empty' }, '先创建至少一个 agent')
+            : h('div', { className: 'nr-list' },
+              props.defs.agents.map((agent) => {
+                const index = draft.members.indexOf(agent.id)
+                return h('div', { key: agent.id, className: `nr-item${index >= 0 ? ' active' : ''}` },
+                  h('input', { type: 'checkbox', checked: index >= 0, onChange: () => toggleMember(agent.id) }),
+                  h('span', { className: 'nr-item-name' }, agent.name || agent.id),
+                  index >= 0
+                    ? h('span', { className: 'nr-item-actions' },
+                      h('span', { className: 'nr-mini' }, `#${index + 1}`),
+                      h(Btn, { variant: 'ghost', title: '上移', onClick: () => moveMember(agent.id, -1) }, '↑'),
+                      h(Btn, { variant: 'ghost', title: '下移', onClick: () => moveMember(agent.id, 1) }, '↓'))
+                    : null)
+              }))),
+        h(Field, { label: '输入端口' }, h(PortRows, { value: draft.inputs, showRequired: true, onChange: (inputs) => setDraft({ ...draft, inputs }) })),
+        h(Field, { label: '输出端口' }, h(PortRows, { value: draft.outputs, onChange: (outputs) => setDraft({ ...draft, outputs }) })),
+      )
+    }
+
+    return {
+      inject: ['slots'],
+      apply(ctx) {
+        ctx.slots.inject('sidebar.footer.action', () =>
+          ctx.slots.register({ name: 'sidebar.footer.action', id: 'nightriad.launcher', order: 30 }, Launcher),
+        )
+        ctx.slots.inject('shell.overlay', () =>
+          ctx.slots.register({ name: 'shell.overlay', id: 'nightriad.editor', order: 20 }, Panel),
+        )
+      },
+    }
+  },
+})

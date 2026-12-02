@@ -1,0 +1,7 @@
+- insert:
+    - id: nightriad-orchestrator
+      name: '@local/nightriad-orchestrator'
+      config:
+        dataDir: ''
+        maxParallel: 4
+        callTimeoutMs: 180000

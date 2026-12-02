@@ -1,0 +1,33 @@
+{
+  "name": "@local/nightriad-orchestrator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "ComfyUI-style graph canvas for defining, wiring, and running agent, team, and workflow orchestration inside DeepSeek Harness.",
+  "keywords": ["dsh-plugin", "agent", "orchestration", "graph", "workflow"],
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": []
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "@local/nightriad-ui-harness",
+  "private": true,
+  "type": "module",
+  "description": "Local smoke test: mounts the orchestrator client bundle in jsdom with real React.",
+  "dependencies": {
+    "jsdom": "^26.0.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  }
+}

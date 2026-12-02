@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Nightriad orchestrator",
+    "description": "Draw agent, team, and workflow graphs on a ComfyUI-style canvas, then run them from the host.",
+    "detail": "docs/DETAIL.md"
+  }
+}
