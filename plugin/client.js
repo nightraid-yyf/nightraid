@@ -780,21 +780,20 @@ window.__ModuleLoader__.load({
           setError('不允许形成环:这条连线会让节点互相依赖')
           return
         }
-        const replaced = workflow.edges.some((edge) => edge.to.node === to.node && edge.to.port === to.port)
+        const existingCount = workflow.edges.filter((edge) => (edge.kind || 'data') === 'data' && edge.to.node === to.node && edge.to.port === to.port).length
         mutate((draft) => {
-          if (replaced) {
-            draft.edges = draft.edges.filter((edge) => !(edge.to.node === to.node && edge.to.port === to.port))
-          }
           draft.edges.push({
             id: uid('edge'),
             from: { node: from.node, port: from.port },
             to: { node: to.node, port: to.port },
+            kind: 'data',
             condition: null,
+            fork: false,
           })
           return draft
         })
         setError('')
-        if (replaced) flash('该输入端口原有连线已被替换')
+        if (existingCount > 0) flash('同一输入端口可以接多条线:只有条件命中的那条会提供值')
       }, [mutate, workflow, flash])
 
       const validateForRun = useCallback(() => {

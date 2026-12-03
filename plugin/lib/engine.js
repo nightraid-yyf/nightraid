@@ -410,11 +410,22 @@ export function createEngine({ store, settings, ctx }) {
     store.saveRun(run)
     try {
       const ports = resolve(node)
-      const inputs = {}
+      const grouped = new Map()
       for (const edge of taken) {
         if (edge.kind === 'message') continue
         const entry = run.edges[edge.id]
-        if (entry && entry.taken) inputs[edge.to.port] = entry.value
+        if (!entry || !entry.taken) continue
+        const key = edge.to.port
+        if (!grouped.has(key)) grouped.set(key, [])
+        grouped.get(key).push(entry.value)
+      }
+      const inputs = {}
+      for (const [port, values] of grouped) {
+        const declared = (ports.inputs || []).find((item) => item.name === port)
+        inputs[port] = mergePortValues(values, declared && declared.type)
+        if (values.length > 1) {
+          pushLog(run, node.id, 'info', `输入端口「${port}」收到 ${values.length} 条已触发的连线,已合并`)
+        }
       }
       const messages = takeMessages(run, node.id)
       if (messages.length) {
@@ -738,6 +749,7 @@ export function createEngine({ store, settings, ctx }) {
     const passed = evaluateCondition(node.test, value)
     return { outputs: passed ? { pass: value } : { fail: value } }
   }
+
 
   async function runAgentNode(node, context) {
     const agent = resolveAgent(node.ref)
@@ -1656,6 +1668,20 @@ function describeAttachment(block) {
     name: attachment.name || '',
     bytes: attachment.bytes || 0,
   }
+}
+
+/** Merge the values several triggered edges delivered to one input port. */
+function mergePortValues(values, type) {
+  if (!values || values.length === 0) return ''
+  if (values.length === 1) return values[0]
+  if (values.every((value) => Array.isArray(value))) return values.flat()
+  if (type === 'number' || values.every((value) => typeof value === 'number')) {
+    return values[values.length - 1]
+  }
+  if (values.every((value) => value && typeof value === 'object' && !Array.isArray(value) && !isMedia(value))) {
+    return Object.assign({}, ...values)
+  }
+  return values.map((value) => stringifyValue(value)).join('\n\n')
 }
 
 function groupEdges(edges, keyOf) {

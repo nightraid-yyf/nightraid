@@ -70,6 +70,55 @@ const EXAMPLES = [
     },
   },
   {
+    id: 'branch-merge',
+    name: '分支合并:两条分支汇入同一个输入端',
+    description: '数值 <50 交给低值处理,≥50 交给高值处理;两条分支都接到汇总节点的同一个输入端口,只有命中的那条会提供值。',
+    features: ['条件分支', '多线合一'],
+    async build(ops) {
+      const low = await ensureAgent(ops, '低值处理员', {
+        name: '低值处理员',
+        goal: '处理较小的数值:给出一个简短说明。',
+        systemPrompt: '你是低值处理员,回答简短。',
+        inputs: [PORT('value', 'number')],
+        outputs: [PORT('text')],
+        outputFormat: 'text',
+      })
+      const high = await ensureAgent(ops, '高值处理员', {
+        name: '高值处理员',
+        goal: '处理较大的数值:给出一个简短说明。',
+        systemPrompt: '你是高值处理员,回答简短。',
+        inputs: [PORT('value', 'number')],
+        outputs: [PORT('text')],
+        outputFormat: 'text',
+      })
+      const merge = await ensureAgent(ops, '汇总员', {
+        name: '汇总员',
+        goal: '把收到的一条分支结论整理成一句话。',
+        systemPrompt: '你是汇总员,只输出一句话。',
+        inputs: [PORT('text')],
+        outputs: [PORT('text')],
+        outputFormat: 'text',
+      })
+      const input = { id: uid('input'), type: 'input', name: '数值', position: { x: 40, y: 240 }, fields: [PORT('value', 'number', { required: true })] }
+      const lowNode = { id: uid('agent'), type: 'agent', name: '低值处理员', position: { x: 340, y: 80 }, ref: low.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } }
+      const highNode = { id: uid('agent'), type: 'agent', name: '高值处理员', position: { x: 340, y: 400 }, ref: high.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } }
+      const mergeNode = { id: uid('agent'), type: 'agent', name: '汇总员', position: { x: 700, y: 240 }, ref: merge.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } }
+      const output = { id: uid('output'), type: 'output', name: '结果', position: { x: 1040, y: 240 }, fields: [PORT('text')], targetDir: '', naming: 'run' }
+      return ensureWorkflow(ops, {
+        name: '示例:分支合并',
+        description: '数值按条件分流到两个处理节点,再汇到同一个输入端口',
+        nodes: [input, lowNode, highNode, mergeNode, output],
+        edges: [
+          { id: uid('edge'), from: { node: input.id, port: 'value' }, to: { node: lowNode.id, port: 'value' }, kind: 'data', condition: { kind: 'number', op: 'lt', value: 50 } },
+          { id: uid('edge'), from: { node: input.id, port: 'value' }, to: { node: highNode.id, port: 'value' }, kind: 'data', condition: { kind: 'number', op: 'gte', value: 50 } },
+          { id: uid('edge'), from: { node: lowNode.id, port: 'text' }, to: { node: mergeNode.id, port: 'text' }, kind: 'data' },
+          { id: uid('edge'), from: { node: highNode.id, port: 'text' }, to: { node: mergeNode.id, port: 'text' }, kind: 'data' },
+          { id: uid('edge'), from: { node: mergeNode.id, port: 'text' }, to: { node: output.id, port: 'text' }, kind: 'data' },
+        ],
+      })
+    },
+  },
+  {
     id: 'condition',
     name: '条件分支:文本 + 数值',
     description: '文本「包含 高危」走验证,数值 ≥ 80 走通过、< 80 走复核。',

@@ -83,8 +83,9 @@ export function validateWorkflow(workflow, resolveAgent, resolveTeam, options = 
     }
     if (edge.to.port) {
       const key = `${edge.to.node}:${edge.to.port}`
-      if (bound.has(key)) errors.push(`输入端口被重复连接: ${key}`)
-      bound.set(key, edge.id)
+      const existing = bound.get(key) || []
+      existing.push(edge.id)
+      bound.set(key, existing)
     }
     if (edge.from.node === edge.to.node) errors.push(`边 ${edge.id}: 不允许自连`)
   }

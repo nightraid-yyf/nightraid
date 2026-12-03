@@ -784,6 +784,100 @@ async function main() {
     !senderText.includes('nightriad:send'),
     senderText.slice(0, 60))
 
+  // ---- N. several edges into one input port
+  const lowAgent = await create('agent', {
+    name: `低值员-${suffix}`,
+    goal: '只输出 LOW 这个词。',
+    systemPrompt: '只输出 LOW。',
+    inputs: [{ name: 'value', type: 'number', required: true }],
+    outputs: [{ name: 'text', type: 'text' }],
+  })
+  const highAgent = await create('agent', {
+    name: `高值员-${suffix}`,
+    goal: '只输出 HIGH 这个词。',
+    systemPrompt: '只输出 HIGH。',
+    inputs: [{ name: 'value', type: 'number', required: true }],
+    outputs: [{ name: 'text', type: 'text' }],
+  })
+  const mergeAgent = await create('agent', {
+    name: `汇总-${suffix}`,
+    goal: '把收到的一行内容原样复述出来。',
+    systemPrompt: '原样复述输入,不要解释。',
+    inputs: [{ name: 'text', type: 'text', required: false }],
+    outputs: [{ name: 'text', type: 'text' }],
+  })
+  const branchFlow = await create('workflow', {
+    id: `test-branch-${suffix}`,
+    name: `分支合并 ${suffix}`,
+    nodes: [
+      { id: 'in1', type: 'input', name: '数值', position: { x: 0, y: 200 }, fields: [{ name: 'value', type: 'number', required: true }] },
+      { id: 'low', type: 'agent', name: '低值员', position: { x: 320, y: 60 }, ref: lowAgent.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } },
+      { id: 'high', type: 'agent', name: '高值员', position: { x: 320, y: 360 }, ref: highAgent.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } },
+      { id: 'merge', type: 'agent', name: '汇总', position: { x: 660, y: 200 }, ref: mergeAgent.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } },
+      { id: 'out1', type: 'output', name: '结果', position: { x: 980, y: 200 }, fields: [{ name: 'text', type: 'text' }] },
+    ],
+    edges: [
+      { id: 'e1', from: { node: 'in1', port: 'value' }, to: { node: 'low', port: 'value' }, condition: { kind: 'number', op: 'lt', value: 50 } },
+      { id: 'e2', from: { node: 'in1', port: 'value' }, to: { node: 'high', port: 'value' }, condition: { kind: 'number', op: 'gte', value: 50 } },
+      { id: 'e3', from: { node: 'low', port: 'text' }, to: { node: 'merge', port: 'text' } },
+      { id: 'e4', from: { node: 'high', port: 'text' }, to: { node: 'merge', port: 'text' } },
+      { id: 'e5', from: { node: 'merge', port: 'text' }, to: { node: 'out1', port: 'text' } },
+    ],
+  })
+  const runBranch = async (value) => {
+    const started = await call('POST', `/workflows/${encodeURIComponent(branchFlow.id)}/run`, { inputs: { value } })
+    let state = started
+    for (let i = 0; i < 90 && state.status === 'running'; i += 1) {
+      await delay(400)
+      state = await call('GET', `/runs/${encodeURIComponent(started.id)}`)
+    }
+    return state
+  }
+  const lowRun = await runBranch(42)
+  check('two edges into one port are accepted',
+    lowRun.status === 'succeeded' && lowRun.nodes.merge && lowRun.nodes.merge.status === 'done',
+    lowRun.status)
+  check('only the matching branch runs', lowRun.nodes.low.status === 'done' && lowRun.nodes.high.status === 'skipped',
+    `${lowRun.nodes.low.status}/${lowRun.nodes.high.status}`)
+  const mergeSession = (lowRun.nodes.merge.sessions && lowRun.nodes.merge.sessions[0]) || null
+  check('merge node receives the taken branch only',
+    Boolean(mergeSession && String(mergeSession.user).includes('LOW') && !String(mergeSession.user).includes('HIGH')),
+    mergeSession ? 'ok' : 'missing')
+  const highRun = await runBranch(77)
+  check('the other branch runs for the other value',
+    highRun.nodes.high.status === 'done' && highRun.nodes.low.status === 'skipped',
+    `${highRun.nodes.low.status}/${highRun.nodes.high.status}`)
+
+  // Two unconditional sources into one port merge in order.
+  const sourceA = { id: 'srcA', type: 'input', name: 'A', position: { x: 0, y: 0 }, fields: [{ name: 'first', type: 'text', required: true }] }
+  const sourceB = { id: 'srcB', type: 'input', name: 'B', position: { x: 0, y: 200 }, fields: [{ name: 'second', type: 'text', required: true }] }
+  const mergeTwoFlow = await create('workflow', {
+    id: `test-merge2-${suffix}`,
+    name: `多线合并 ${suffix}`,
+    nodes: [
+      sourceA,
+      sourceB,
+      { id: 'merge', type: 'agent', name: '汇总', position: { x: 340, y: 100 }, ref: mergeAgent.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } },
+    ],
+    edges: [
+      { id: 'm1', from: { node: 'srcA', port: 'first' }, to: { node: 'merge', port: 'text' } },
+      { id: 'm2', from: { node: 'srcB', port: 'second' }, to: { node: 'merge', port: 'text' } },
+    ],
+  })
+  const mergeTwoRun = await call('POST', `/workflows/${encodeURIComponent(mergeTwoFlow.id)}/run`, {
+    inputs: { first: 'FIRST-PART', second: 'SECOND-PART' },
+  })
+  let mergeTwoState = mergeTwoRun
+  for (let i = 0; i < 90 && mergeTwoState.status === 'running'; i += 1) {
+    await delay(400)
+    mergeTwoState = await call('GET', `/runs/${encodeURIComponent(mergeTwoRun.id)}`)
+  }
+  const mergeTwoSession = (mergeTwoState.nodes.merge && mergeTwoState.nodes.merge.sessions && mergeTwoState.nodes.merge.sessions[0]) || null
+  const mergeTwoUser = mergeTwoSession ? String(mergeTwoSession.user) : ''
+  check('both triggered edges merge into one value',
+    mergeTwoUser.includes('FIRST-PART') && mergeTwoUser.includes('SECOND-PART'),
+    mergeTwoSession ? 'ok' : 'missing')
+
   const failed = results.filter((r) => !r.ok)
   console.log(`\n${results.length - failed.length}/${results.length} checks passed`)
   return failed.length === 0
