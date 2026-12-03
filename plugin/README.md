@@ -1,43 +1,96 @@
 # @local/nightriad-orchestrator
 
-A DSH bundle that adds a ComfyUI-style graph canvas for agent orchestration.
+A DSH bundle that adds a ComfyUI-style graph canvas for defining and running agent
+orchestration: **agent**, **team**, and **workflow** nodes wired by typed ports, with
+conditional edges and per-element fan-out.
 
-- **Host half** (`index.js` + `lib/`) — stores agent / team / workflow definitions as JSON,
-  validates graphs, runs them against `ctx.llm`, and exposes one HTTP route
-  (`/nightriad/api`) plus one agent tool (`nightriad_orchestrator`).
-- **Client half** (`client.js`) — registers a main panel (`main: nightriad`) and its icon in
-  the sidebar panel list, beside Plugins and Automation tasks. The panel holds the canvas,
-  inspector, palette, and run panel.
+## What it actually does
 
-Everything the canvas changes goes through the same `lib/ops.js` methods the tool calls.
+**Definitions**
+
+- Agent — goal, systemPrompt, extra instructions, input/output ports, text/JSON output
+  format, optional per-agent model override.
+- Team — agents combined with `sequential` / `parallel` / `supervisor` / `debate`, a lead,
+  rounds, and a synthesis mode.
+- Workflow — `input` / `agent` / `team` / `condition` / `output` nodes plus edges; autosaved.
+
+**Ports** — `text`, `json`, `number`, `list`, `image`, `file`, `dir`, `any`
+(agent and team *outputs* are `text` / `json` / `number` / `list` / `any`).
+
+- Images ride as host attachments when the model accepts image input, else a described path.
+- Text files are inlined; binary files stay a described path.
+- A directory becomes a bounded manifest plus inlined text files.
+- Numbers are coerced on input and parsed from replies so numeric conditions are stable.
+- Lists come from a JSON array, one item per line, or a JSON reply.
+
+**Edges**
+
+- Typed wiring, one edge per input port, cycles refused.
+- Conditions: contains / not-contains / equals / not-equals / regex / JSON path / numeric
+  comparison (`>`, `>=`, `<`, `<=`, `=`, `!=`, between). An unmet branch is skipped without
+  a model call.
+- Fork: an array forks per element, a directory forks per file. The downstream node runs once
+  per element and its outputs are aggregated back into arrays.
+
+**Runs** — topological scheduling, bounded concurrency, timeouts, cancellation, per-node
+status/usage/log, and a full transcript (system prompt, input, output, reasoning, usage) for
+every model call. Output nodes can write artifacts to a chosen directory
+(`.md` / `.json` / `.txt` / copied media), either into a per-run folder or with fixed names.
+
+**Tool** — `nightriad_orchestrator` exposes `state`, `list`, `get`, `create`, `update`,
+`delete`, `duplicate`, `validate`, `run`, `status`, `cancel`, `models` over the same
+operations the canvas uses.
+
+## Halves
+
+- **Host** (`index.js` + `lib/`) — JSON definitions, graph validation, the executor, one HTTP
+  route (`/nightriad/api`), uploads/media serving, and the agent tool.
+- **Client** (`client.js`) — a main panel (`main: nightriad`) plus its icon in the sidebar
+  panel list, beside Plugins and Automation tasks. The panel holds the canvas, palette,
+  inspector, and run bar.
+
+Every operation goes through `lib/ops.js`, so the UI and the tool cannot drift.
 
 ## Install
 
 ```text
-Settings → Plugins → Add plugin → this directory
+sidebar → Plugins → Add plugin → this directory
 ```
 
-or, from an agent session:
+or from an agent session:
 
 ```text
 plugin_manager { action: "install_bundle", target: "<absolute path to this directory>" }
 ```
 
+Then open the **编排器** panel (*Orchestrator* on an English page) from the sidebar panel
+list. The editor UI text itself is currently Chinese.
+
 ## Data
 
-Definitions and runs live outside the package, under the profile's `nightriad` directory
-(default `$DSH_HOME/nightriad`, shown in the inspector footer). Every definition is one JSON
-file, so workflows can be committed and shared.
+Definitions, runs and uploads live outside the package, in `<profile>/.nightriad/`
+(`agents/`, `teams/`, `workflows/`, `runs/`, `uploads/`); the inspector footer shows the exact
+path. Override it with the `dataDir` config on the plugin row. One JSON file per definition,
+so workflows can be committed and shared.
 
 ## Documents
 
-- [docs/DETAIL.md](docs/DETAIL.md) — features, usage, and limitations (also the plugin page).
+- [docs/DETAIL.md](docs/DETAIL.md) — usage, behaviour and limits (also the plugin page).
 
 ## Local checks
 
-The repository keeps its verification scripts in `../tools`:
+Verification scripts live in `../tools`:
 
 ```text
-node ../tools/api-test.mjs          # graph semantics, conditions, teams, cycles
-node ../tools/ui-harness/test-client.mjs   # jsdom smoke test of the client bundle
+node ../tools/api-test.mjs http://127.0.0.1:<port>   # graph, ports, conditions, forks, artifacts
+node ../tools/ui-harness/test-client.mjs             # jsdom smoke test of the client bundle
 ```
+
+The API test defaults to port 60652; pass the port the running Harness serves.
+
+## Limits
+
+- Nodes are prompt-driven model calls; they do not call tools.
+- No loop control flow and no nested subgraphs (use a team).
+- No collaborative editing.
+- A run whose process died is reported as interrupted rather than resumed.

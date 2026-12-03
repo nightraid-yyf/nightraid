@@ -17,6 +17,19 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'nightriad'
     const PANEL_LABEL = '编排器'
 
+    /** The sidebar label follows the page language when that is observable. */
+    function panelLabel(ctx) {
+      try {
+        const locale = ctx.get('locale')
+        const snapshot = locale && typeof locale.getLocale === 'function' ? locale.getLocale() : null
+        const id = snapshot && (snapshot.id || snapshot.locale) ? String(snapshot.id || snapshot.locale) : ''
+        if (id.toLowerCase().startsWith('en')) return 'Orchestrator'
+      } catch {
+        // fall back to the Chinese label
+      }
+      return PANEL_LABEL
+    }
+
     // ---------------------------------------------------------------- api
 
     const API = '/nightriad/api'
@@ -2390,7 +2403,7 @@ window.__ModuleLoader__.load({
           ctx.slots.register({ name: 'main', key: PANEL_ID }, NightriadPanel),
         )
         ctx.slots.inject('sidebar.panellist', () =>
-          ctx.slots.register({ name: 'sidebar.panellist', id: PANEL_ID, order: 20, label: () => PANEL_LABEL }, NightriadIcon),
+          ctx.slots.register({ name: 'sidebar.panellist', id: PANEL_ID, order: 20, label: () => panelLabel(ctx) }, NightriadIcon),
         )
       },
     }
