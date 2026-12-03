@@ -43,8 +43,8 @@ window.__ModuleLoader__.load({
 
     // ---------------------------------------------------------------- constants
 
-    const TYPE_LABEL = { text: '文本', json: 'JSON', image: '图片', file: '文件', dir: '目录', any: '任意' }
-    const OUTPUT_TYPE_LABEL = { text: '文本', json: 'JSON', any: '任意' }
+    const TYPE_LABEL = { text: '文本', json: 'JSON', number: '数值', image: '图片', file: '文件', dir: '目录', any: '任意' }
+    const OUTPUT_TYPE_LABEL = { text: '文本', json: 'JSON', number: '数值', any: '任意' }
     const NODE_META = {
       agent: { label: 'Agent', color: 'var(--dsw-alias-brand-primary)' },
       team: { label: 'Team', color: '#8b5cf6' },
@@ -66,6 +66,7 @@ window.__ModuleLoader__.load({
       'not-equals': '不等于',
       regex: '正则匹配',
       'json-path': 'JSON 字段',
+      number: '数值比较',
     }
     const STATUS_LABEL = {
       pending: '等待',
@@ -207,6 +208,10 @@ window.__ModuleLoader__.load({
       if (!condition || condition.kind === 'always') return '总是'
       const label = CONDITION_LABEL[condition.kind] || condition.kind
       if (condition.kind === 'json-path') return `${label} ${condition.path || '?'} ${condition.op} ${condition.value}`
+      if (condition.kind === 'number') {
+        const upper = condition.op === 'between' ? ` ~ ${condition.value2}` : ''
+        return `${label} ${condition.op} ${condition.value}${upper}`
+      }
       if (condition.kind === 'regex') return `${label} /${condition.value}/`
       return `${label}「${condition.value}」`
     }
@@ -1785,7 +1790,8 @@ window.__ModuleLoader__.load({
     function ConditionEditor(props) {
       const value = props.value || { kind: 'always', value: '' }
       const set = (patch) => props.onChange({ ...value, ...patch })
-      const emptyValue = value.kind !== 'always' && value.kind !== 'json-path' && !String(value.value || '').trim()
+      const isNumber = value.kind === 'number'
+      const emptyValue = value.kind !== 'always' && value.kind !== 'json-path' && !isNumber && !String(value.value || '').trim()
       return h(
         React.Fragment,
         null,
@@ -1795,13 +1801,44 @@ window.__ModuleLoader__.load({
             options: Object.keys(CONDITION_LABEL).map((kind) => ({ value: kind, label: CONDITION_LABEL[kind] })),
             onChange: (e) => set({ kind: e.target.value }),
           })),
-        value.kind !== 'always'
+        value.kind !== 'always' && !isNumber
           ? h(Field, { label: value.kind === 'json-path' ? 'JSON 路径' : '比较值' },
             h(TextInput, {
               value: value.kind === 'json-path' ? value.path || '' : value.value || '',
               placeholder: value.kind === 'json-path' ? 'severity 或 result.items[0].level' : '用于比较的内容',
               onChange: (e) => set(value.kind === 'json-path' ? { path: e.target.value } : { value: e.target.value }),
             }))
+          : null,
+        isNumber
+          ? h(React.Fragment, null,
+            h(Field, { label: '比较方式' },
+              h(Select, {
+                value: value.op || 'gt',
+                options: [
+                  { value: 'gt', label: '大于 >' },
+                  { value: 'gte', label: '大于等于 ≥' },
+                  { value: 'lt', label: '小于 <' },
+                  { value: 'lte', label: '小于等于 ≤' },
+                  { value: 'eq', label: '等于 =' },
+                  { value: 'neq', label: '不等于 ≠' },
+                  { value: 'between', label: '介于区间' },
+                ],
+                onChange: (e) => set({ op: e.target.value }),
+              })),
+            h(Field, { label: value.op === 'between' ? '下限' : '比较值' },
+              h(TextInput, {
+                type: 'number',
+                value: value.value === undefined || value.value === null ? '' : value.value,
+                onChange: (e) => set({ value: e.target.value === '' ? '' : Number(e.target.value) }),
+              })),
+            value.op === 'between'
+              ? h(Field, { label: '上限' },
+                h(TextInput, {
+                  type: 'number',
+                  value: value.value2 === undefined || value.value2 === null ? '' : value.value2,
+                  onChange: (e) => set({ value2: e.target.value === '' ? '' : Number(e.target.value) }),
+                }))
+              : null)
           : null,
         value.kind === 'json-path'
           ? h(React.Fragment, null,
@@ -1815,8 +1852,14 @@ window.__ModuleLoader__.load({
               ? h(Field, { label: '目标值' }, h(TextInput, { value: value.value || '', onChange: (e) => set({ value: e.target.value }) }))
               : null)
           : null,
+        isNumber && (value.value === '' || value.value === undefined || value.value === null)
+          ? h('div', { className: 'nr-banner' }, '尚未填写数值,这个条件目前无法保存。')
+          : null,
         emptyValue ? h('div', { className: 'nr-banner' }, '尚未填写比较值:当前条件对任何内容都成立。') : null,
-        h('div', { className: 'nr-mini', style: { marginTop: 4 } }, '条件只对上游输出做数据判定,不会执行任何代码。'),
+        h('div', { className: 'nr-mini', style: { marginTop: 4 } },
+          isNumber
+            ? '数值条件会把上游输出解析成数字再比较;解析不到数字时该连线不触发。'
+            : '条件只对上游输出做数据判定,不会执行任何代码。'),
       )
     }
 

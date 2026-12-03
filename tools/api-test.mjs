@@ -397,6 +397,77 @@ async function main() {
   check('relative output dir is rejected with a reason',
     (relativeState.log || []).some((entry) => entry.level === 'error' && String(entry.message).includes('绝对路径')))
 
+  // ---- I. number ports and numeric edge conditions
+  const numFlow = await create('workflow', {
+    id: `test-num-${suffix}`,
+    name: `数值条件 ${suffix}`,
+    nodes: [
+      { id: 'in1', type: 'input', name: '输入', position: { x: 0, y: 0 }, fields: [{ name: 'score', type: 'number', required: true }] },
+      { id: 'out1', type: 'output', name: '通过', position: { x: 320, y: 0 }, fields: [{ name: 'value', type: 'number' }] },
+    ],
+    edges: [{
+      id: 'e1',
+      from: { node: 'in1', port: 'score' },
+      to: { node: 'out1', port: 'value' },
+      condition: { kind: 'number', op: 'gt', value: 10 },
+    }],
+  })
+  const runNum = async (score) => {
+    const started = await call('POST', `/workflows/${encodeURIComponent(numFlow.id)}/run`, { inputs: { score } })
+    let state = started
+    for (let i = 0; i < 20 && state.status === 'running'; i += 1) {
+      await delay(200)
+      state = await call('GET', `/runs/${encodeURIComponent(started.id)}`)
+    }
+    return state
+  }
+  const high = await runNum(42)
+  check('numeric edge fires above the threshold', high.nodes.out1 && high.nodes.out1.status === 'done', high.nodes.out1 && high.nodes.out1.status)
+  check('number value stays numeric', high.nodes.out1 && high.nodes.out1.outputs && high.nodes.out1.outputs.value === 42,
+    typeof (high.nodes.out1 && high.nodes.out1.outputs && high.nodes.out1.outputs.value))
+  const low = await runNum(3)
+  check('numeric edge stays closed below the threshold', low.nodes.out1 && low.nodes.out1.status === 'skipped', low.nodes.out1 && low.nodes.out1.status)
+  const bad = await runNum('not-a-number')
+  check('non-numeric input fails the input node clearly',
+    bad.status === 'failed' && String(bad.nodes.in1.error || '').includes('需要数字'),
+    bad.nodes.in1 && bad.nodes.in1.error)
+
+  // A model-produced number is parsed on the declared numeric port.
+  const numberAgent = await create('agent', {
+    name: `打分员-${suffix}`,
+    goal: '只输出一个 7,不要任何解释。',
+    systemPrompt: '只输出数字。',
+    inputs: [],
+    outputs: [{ name: 'score', type: 'number' }],
+    outputFormat: 'text',
+  })
+  const numberFlow = await create('workflow', {
+    id: `test-num-agent-${suffix}`,
+    name: `数值输出 ${suffix}`,
+    nodes: [
+      { id: 'a1', type: 'agent', name: '打分员', position: { x: 0, y: 0 }, ref: numberAgent.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } },
+      { id: 'out1', type: 'output', name: '结果', position: { x: 320, y: 0 }, fields: [{ name: 'score', type: 'number' }] },
+    ],
+    edges: [{
+      id: 'e1',
+      from: { node: 'a1', port: 'score' },
+      to: { node: 'out1', port: 'score' },
+      condition: { kind: 'number', op: 'gte', value: 5 },
+    }],
+  })
+  const numberRun = await call('POST', `/workflows/${encodeURIComponent(numberFlow.id)}/run`, { inputs: {} })
+  let numberState = numberRun
+  for (let i = 0; i < 60 && numberState.status === 'running'; i += 1) {
+    await delay(400)
+    numberState = await call('GET', `/runs/${encodeURIComponent(numberRun.id)}`)
+  }
+  const agentScore = numberState.nodes.a1 && numberState.nodes.a1.outputs ? numberState.nodes.a1.outputs.score : null
+  check('agent number port parses the reply', typeof agentScore === 'number' && agentScore === 7, String(agentScore))
+  check('numeric condition routes the branch', numberState.nodes.out1 && numberState.nodes.out1.status === 'done',
+    numberState.nodes.out1 && numberState.nodes.out1.status)
+  check('number output keeps its type', numberState.nodes.out1 && numberState.nodes.out1.outputs && numberState.nodes.out1.outputs.score === 7,
+    typeof (numberState.nodes.out1 && numberState.nodes.out1.outputs && numberState.nodes.out1.outputs.score))
+
   const failed = results.filter((r) => !r.ok)
   console.log(`\n${results.length - failed.length}/${results.length} checks passed`)
   return failed.length === 0

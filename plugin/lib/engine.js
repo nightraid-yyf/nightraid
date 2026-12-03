@@ -7,7 +7,7 @@
  * model decides *what it answers*.
  */
 import { createId, nodePorts } from './model.js'
-import { evaluateCondition, stringifyValue, topoOrder, validateWorkflow } from './graph.js'
+import { evaluateCondition, stringifyValue, toNumber, topoOrder, validateWorkflow } from './graph.js'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -351,6 +351,10 @@ export function createEngine({ store, settings, ctx }) {
       if (value === undefined || value === null || value === '') {
         if (field.required) throw new Error(`缺少必填入参 "${field.name}"`)
         outputs[field.name] = field.default !== undefined ? field.default : ''
+      } else if (field.type === 'number') {
+        const numeric = toNumber(value)
+        if (numeric === null) throw new Error(`入参 "${field.name}" 需要数字,收到: ${stringifyValue(value).slice(0, 80)}`)
+        outputs[field.name] = numeric
       } else {
         validateInputValue(field, value)
         outputs[field.name] = value
@@ -375,8 +379,10 @@ export function createEngine({ store, settings, ctx }) {
     if (!agent) throw new Error(`agent 不存在: ${node.ref}`)
     const { inputs, run, signal } = context
     const result = await runAgentCall(agent, node, inputs, run, signal)
+    const outputs = shapeAgentOutputs(agent, node, result.text)
+    warnMissingNumbers(run, node, agent, outputs)
     return {
-      outputs: shapeAgentOutputs(agent, node, result.text),
+      outputs,
       usage: result.usage,
       sessions: result.session ? [result.session] : [],
     }
@@ -389,7 +395,17 @@ export function createEngine({ store, settings, ctx }) {
     const result = await runTeamCall(team, node, inputs, run, signal)
     const outputs = shapeAgentOutputs(team, node, result.text)
     outputs.members = result.members
+    warnMissingNumbers(run, node, team, outputs)
     return { outputs, usage: result.usage, sessions: result.sessions || [] }
+  }
+
+  /** A numeric port that could not be parsed stays null and says why. */
+  function warnMissingNumbers(run, node, definition, outputs) {
+    for (const port of definition.outputs || []) {
+      if (port.type === 'number' && outputs[port.name] === null) {
+        pushLog(run, node.id, 'warn', `输出端口「${port.name}」声明为数值,但模型输出里没有数字,该分支不会触发`)
+      }
+    }
   }
 
   // ------------------------------------------------------------ model calls
@@ -850,8 +866,9 @@ export function createEngine({ store, settings, ctx }) {
               files.push({ field: field.name, path: file, kind: value.kind })
             }
           } else {
-            const asJson = field.type === 'json' || typeof value === 'object'
-            const file = path.join(baseDir, `${name}${asJson ? '.json' : '.md'}`)
+            const asJson = field.type === 'json' || (typeof value === 'object' && !isMedia(value))
+            const extension = asJson ? '.json' : typeof value === 'number' ? '.txt' : '.md'
+            const file = path.join(baseDir, `${name}${extension}`)
             const body = asJson
               ? JSON.stringify(typeof value === 'string' ? tryParseJson(value) : value, null, 2)
               : String(value)
@@ -1195,11 +1212,26 @@ function shapeAgentOutputs(definition, node, text) {
     ? parseJsonLoose(text)
     : null
   for (const port of ports) {
-    if (port.name === 'text') outputs.text = text
-    else if (parsed !== null && parsed !== undefined) outputs[port.name] = parsed
-    else outputs[port.name] = text
+    if (port.name === 'text') {
+      outputs.text = text
+    } else if (port.type === 'number') {
+      let source = text
+      if (parsed !== null && parsed !== undefined) {
+        if (typeof parsed === 'object' && !Array.isArray(parsed)) {
+          source = Object.prototype.hasOwnProperty.call(parsed, port.name) ? parsed[port.name] : text
+        } else {
+          source = parsed
+        }
+      }
+      outputs[port.name] = toNumber(source)
+    } else if (parsed !== null && parsed !== undefined) {
+      outputs[port.name] = parsed
+    } else {
+      outputs[port.name] = text
+    }
   }
-  if (!Object.prototype.hasOwnProperty.call(outputs, 'text') && ports.length > 0) {
+  if (!Object.prototype.hasOwnProperty.call(outputs, 'text') && ports.length > 0
+    && !Object.prototype.hasOwnProperty.call(outputs, ports[0].name)) {
     outputs[ports[0].name] = text
   }
   return outputs

@@ -238,6 +238,7 @@ if (editButtons.length > 0) {
   const modalHtml = host.innerHTML
   check('agent editor modal opens', modalHtml.includes('编辑 Agent') || modalHtml.includes('新建 Agent'))
   check('agent editor shows prompt field', modalHtml.includes('systemPrompt'))
+  check('agent outputs offer the number type', modalHtml.includes('数值'))
 } else {
   check('agent editor modal opens', false, 'no edit button found')
 }

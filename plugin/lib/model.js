@@ -4,14 +4,15 @@
  * messages reach the canvas, the HTTP API, and an agent tool.
  */
 
-export const PORT_TYPES = ['text', 'json', 'image', 'file', 'dir', 'any']
+export const PORT_TYPES = ['text', 'json', 'number', 'image', 'file', 'dir', 'any']
 /** A text model produces text; media only flows in from inputs and uploads. */
-export const OUTPUT_PORT_TYPES = ['text', 'json', 'any']
+export const OUTPUT_PORT_TYPES = ['text', 'json', 'number', 'any']
 export const NODE_TYPES = ['input', 'agent', 'team', 'condition', 'output']
 export const TEAM_PATTERNS = ['sequential', 'parallel', 'supervisor', 'debate']
 export const OUTPUT_FORMATS = ['text', 'json']
-export const CONDITION_KINDS = ['always', 'contains', 'not-contains', 'equals', 'not-equals', 'regex', 'json-path']
+export const CONDITION_KINDS = ['always', 'contains', 'not-contains', 'equals', 'not-equals', 'regex', 'json-path', 'number']
 export const JSON_OPS = ['exists', 'eq', 'neq', 'gt', 'gte', 'lt', 'lte']
+export const NUMBER_OPS = ['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'between']
 
 const MAX_NAME = 80
 const MAX_TEXT = 200000
@@ -291,6 +292,25 @@ export function normalizeCondition(raw, errors) {
     condition.path = str(src.path, '')
     condition.op = JSON_OPS.includes(src.op) ? src.op : 'eq'
     condition.value = src.value ?? ''
+  }
+  if (kind === 'number') {
+    condition.op = NUMBER_OPS.includes(src.op) ? src.op : 'gt'
+    const value = Number(src.value)
+    const value2 = Number(src.value2)
+    if (!Number.isFinite(value)) {
+      list.push('数值条件需要一个数字比较值')
+      condition.value = 0
+    } else {
+      condition.value = value
+    }
+    if (condition.op === 'between') {
+      if (!Number.isFinite(value2)) {
+        list.push('区间条件需要第二个数字')
+        condition.value2 = condition.value
+      } else {
+        condition.value2 = value2
+      }
+    }
   }
   return condition
 }

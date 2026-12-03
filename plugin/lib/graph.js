@@ -185,9 +185,44 @@ export function evaluateCondition(condition, value) {
       const b = String(condition.value ?? '').trim()
       return condition.op === 'neq' ? a !== b : a === b
     }
+    case 'number': {
+      const actual = toNumber(value)
+      if (actual === null) return false
+      const expected = Number(condition.value)
+      if (!Number.isFinite(expected)) return false
+      switch (condition.op || 'gt') {
+        case 'gt': return actual > expected
+        case 'gte': return actual >= expected
+        case 'lt': return actual < expected
+        case 'lte': return actual <= expected
+        case 'neq': return actual !== expected
+        case 'between': {
+          const upper = Number(condition.value2)
+          if (!Number.isFinite(upper)) return false
+          return actual >= Math.min(expected, upper) && actual <= Math.max(expected, upper)
+        }
+        default: return actual === expected
+      }
+    }
     default:
       return true
   }
+}
+
+/** Coerce a port value to a finite number, or null when it is not numeric. */
+export function toNumber(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (typeof value === 'boolean') return value ? 1 : 0
+  if (value === null || value === undefined) return null
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed) return null
+    const parsed = Number(trimmed)
+    if (Number.isFinite(parsed)) return parsed
+    const match = trimmed.match(/-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?/)
+    return match ? Number(match[0]) : null
+  }
+  return null
 }
 
 export function stringifyValue(value) {
@@ -238,6 +273,10 @@ export function describeCondition(condition) {
     case 'not-equals': return `不等于「${condition.value}」`
     case 'regex': return `匹配 /${condition.value}/`
     case 'json-path': return `${condition.path} ${condition.op} ${condition.value}`
+    case 'number': {
+      const upper = condition.op === 'between' ? ` ~ ${condition.value2}` : ''
+      return `数值 ${condition.op} ${condition.value}${upper}`
+    }
     default: return condition.kind
   }
 }
