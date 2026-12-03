@@ -404,17 +404,14 @@ window.__ModuleLoader__.load({
       @media (hover:hover){.nr-pick-trigger:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}}
       .nr-pick-trigger:focus-visible{box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
       .nr-pick-trigger:disabled{color:var(--dsw-alias-label-dimmed);cursor:default}
-      .nr-pick-triggerIcon{display:inline-flex;flex:0 0 auto}
-      .nr-pick-triggerIcon svg{width:14px;height:14px}
       .nr-pick-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       .nr-pick-chevron{display:inline-flex;flex:0 0 auto;color:var(--dsw-alias-label-caption);
         transition:transform 120ms ease}
       .nr-pick-chevron.open{transform:rotate(180deg)}
-      /* Text field in the same family: no border, hover/focus tint only. */
+      /* Text field in the same family: no border, no fill. */
       .nr-run-input{height:28px;width:200px;border:none;border-radius:var(--dsw-radius-sm);background:transparent;
         color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;padding:0 8px;outline:none}
       .nr-run-input::placeholder{color:var(--dsw-alias-label-tertiary)}
-      .nr-run-input:hover,.nr-run-input:focus{background:var(--dsw-alias-interactive-bg-hover)}
       .nr-run-go{height:28px;border-radius:var(--dsw-radius-sm);border:none;background:0 0;cursor:pointer;
         color:var(--dsw-alias-label-primary);font-size:13px;font-weight:500;padding:0 8px}
       .nr-run-go:hover:not([disabled]){background:var(--dsw-alias-interactive-bg-hover)}
@@ -2847,11 +2844,6 @@ window.__ModuleLoader__.load({
           'aria-label': `工作流: ${currentLabel}`,
           onClick: () => setOpen(!open),
         },
-        h('span', { className: 'nr-pick-triggerIcon', 'aria-hidden': 'true' },
-          h('svg', { viewBox: '0 0 16 16', fill: 'none' },
-            h('rect', { x: 1.75, y: 1.75, width: 5, height: 5, rx: 1.5, stroke: 'currentColor', strokeWidth: 1.25 }),
-            h('rect', { x: 9.25, y: 9.25, width: 5, height: 5, rx: 1.5, stroke: 'currentColor', strokeWidth: 1.25 }),
-            h('path', { d: 'M6.75 4.25h3.5v3.5', stroke: 'currentColor', strokeWidth: 1.25, strokeLinecap: 'round' }))),
         h('span', { className: 'nr-pick-label' }, currentLabel),
         h('span', { className: open ? 'nr-pick-chevron open' : 'nr-pick-chevron', 'aria-hidden': 'true' },
           h(IconChevronDownOutlineRegular))),
