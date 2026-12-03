@@ -13,6 +13,7 @@ export function registerCommands(ctx, { ops, settings }) {
     name,
     description: '运行编排器里的工作流,把输入框的内容当作该工作流的输入。',
     input: { hint: '<工作流 ID 或名称> <输入内容>,或 list' },
+    recordInput: true,
     handler: (invocation) => handle(invocation, { ops, settings }),
   }))
   return () => {
@@ -167,34 +168,90 @@ function waitForRun(ops, runId, signal, timeoutMs) {
   })
 }
 
+/**
+ * Render a finished run the way a normal reply reads: the workflow's output
+ * first and unmodified, with only a small attribution line underneath.
+ */
 function summarize(run) {
   const elapsed = run.endedAt && run.startedAt ? ((run.endedAt - run.startedAt) / 1000).toFixed(1) : '—'
   const nodes = Object.values(run.nodes || {})
-  const done = nodes.filter((node) => node.status === 'done').length
-  const failed = nodes.filter((node) => node.status === 'failed').length
-  const lines = [
-    `**${run.workflowName || run.workflowId}** · ${statusLabel(run.status)} · ${elapsed}s · 节点 ${done}/${nodes.length}${failed ? `,${failed} 失败` : ''}`,
-  ]
-  if (run.usage) lines.push(`tokens ${run.usage.inputTokens}/${run.usage.outputTokens}`)
-  if (failed) {
-    const errors = nodes.filter((node) => node.status === 'failed').slice(0, 3)
-      .map((node) => `- ${node.name || node.id}: ${String(node.error || '').slice(0, 200)}`)
-    lines.push('', '失败节点:', ...errors)
+  const failedNodes = nodes.filter((node) => node.status === 'failed')
+  const blocks = []
+
+  if (run.status === 'failed') {
+    blocks.push(`**${run.workflowName || run.workflowId} 运行失败**`)
+    for (const node of failedNodes.slice(0, 3)) {
+      blocks.push(`- ${node.name || node.id}:${String(node.error || '').slice(0, 300)}`)
+    }
   }
-  const outputs = run.outputs || {}
-  const text = typeof outputs.text === 'string' ? outputs.text : ''
-  if (text) {
-    lines.push('', '```text', clip(text, 4000), '```')
-  } else {
-    const json = JSON.stringify(outputs, null, 2)
-    if (json && json !== '{}') lines.push('', '```json', clip(json, 3000), '```')
-  }
+
+  const body = outputBody(run.outputs)
+  if (body) blocks.push(body)
+
   if (Array.isArray(run.files) && run.files.length > 0) {
-    lines.push('', '输出文件:')
-    for (const file of run.files.slice(0, 10)) lines.push(`- ${file.path}`)
+    blocks.push(['**已写出文件**', ...run.files.slice(0, 10).map((file) => `- ${file.path}`)].join('\n'))
   }
-  lines.push('', '_在「编排器」面板的「运行历史」里可以查看完整节点与会话。_')
-  return lines.join('\n')
+
+  const footer = `_${run.workflowName || run.workflowId} · ${statusLabel(run.status)} · ${elapsed}s`
+    + `${failedNodes.length ? ` · ${failedNodes.length} 个节点失败` : ''}_`
+  blocks.push(footer)
+
+  return blocks.filter(Boolean).join('\n\n')
+}
+
+/** Output text goes out verbatim; other ports are rendered next to it. */
+function outputBody(outputs) {
+  if (!outputs || typeof outputs !== 'object') return ''
+  const blocks = []
+  const seen = new Set()
+  const hasPlainText = typeof outputs.text === 'string' && outputs.text.trim()
+  if (hasPlainText) {
+    const text = outputs.text.trim()
+    seen.add(text)
+    blocks.push(clip(text, 8000))
+  }
+  for (const [name, value] of Object.entries(outputs)) {
+    if (name === 'text' && hasPlainText) continue
+    if (value === undefined || value === null || value === '') continue
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      const fields = Object.entries(value)
+      if (fields.length === 1 && typeof fields[0][1] === 'string') {
+        // A single text field mirrors the top-level text when the workflow has
+        // one output node; echo it once.
+        const text = fields[0][1].trim()
+        if (!text || seen.has(text)) continue
+        seen.add(text)
+        blocks.push(clip(text, 8000))
+        continue
+      }
+      if (fields.length === 0) continue
+      blocks.push(`**${name}**\n\n${fields.map(([field, fieldValue]) => renderField(field, fieldValue)).filter(Boolean).join('\n\n')}`)
+      continue
+    }
+    blocks.push(`**${name}**\n\n${renderValue(value)}`)
+  }
+  return blocks.filter(Boolean).join('\n\n')
+}
+
+function renderField(name, value) {
+  const rendered = renderValue(value)
+  return rendered ? `**${name}**:${rendered}` : ''
+}
+
+function renderValue(value) {
+  if (value === null || value === undefined) return ''
+  if (typeof value === 'string') return clip(value.trim(), 4000)
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  if (typeof value === 'object') {
+    if (value.kind === 'image' || value.kind === 'file') return `📎 ${value.name || value.path || ''}`
+    if (value.kind === 'dir') return `📁 ${value.name || value.path || ''}`
+    try {
+      return `\`\`\`json\n${clip(JSON.stringify(value, null, 2), 3000)}\n\`\`\``
+    } catch {
+      return String(value)
+    }
+  }
+  return String(value)
 }
 
 function listText(workflows) {

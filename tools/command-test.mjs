@@ -80,6 +80,10 @@ async function main() {
   check('command runs the workflow', run.kind === 'success', String(run.text || '').slice(0, 60))
   check('composer text becomes the workflow input', String(run.text || '').includes('输入框里的内容'))
   check('summary reports success', String(run.text || '').includes('成功'))
+  check('output is echoed as markdown, not a code fence',
+    !String(run.text || '').includes('```text') && !String(run.text || '').includes('```markdown'))
+  check('the echoed output comes before the attribution',
+    String(run.text || '').indexOf('输入框里的内容') < String(run.text || '').indexOf('_命令测试'))
 
   const byId = await invoke(`${workflow.id} 第二个输入`)
   check('workflow id works too', byId.kind === 'success' && String(byId.text).includes('第二个输入'))
