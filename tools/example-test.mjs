@@ -35,6 +35,10 @@ const EXPECTED = [
     }
     return [...counts.values()].some((count) => count > 1) && wf.edges.some((edge) => edge.condition)
   }],
+  ['problem-analysis', (wf) => wf.nodes.some((n) => n.type === 'input' && n.fields.some((f) => f.type === 'context'))
+    && wf.edges.some((e) => e.fork)
+    && wf.edges.some((e) => e.kind === 'interaction')
+    && wf.nodes.some((n) => n.type === 'condition')],
   ['condition', (wf) => wf.nodes.some((n) => n.type === 'condition') && wf.edges.some((e) => e.condition)],
   ['fanout', (wf) => wf.edges.some((e) => e.fork)],
   ['media', (wf) => wf.nodes.some((n) => n.type === 'input' && n.fields.some((f) => f.type === 'image'))],
@@ -48,7 +52,7 @@ const EXPECTED = [
 async function main() {
   const listing = await call('GET', '/examples')
   const examples = listing.examples || []
-  check('example gallery is listed', examples.length >= 10, `${examples.length} examples`)
+  check('example gallery is listed', examples.length >= 11, `${examples.length} examples`)
 
   const ids = examples.map((example) => example.id)
   for (const id of EXPECTED.map(([exampleId]) => exampleId)) {
@@ -72,8 +76,8 @@ async function main() {
   }
 
   const state = await call('GET', '/state')
-  check('examples reuse agents instead of duplicating', state.agents.length < 25, `${state.agents.length} agents`)
-  check('every example workflow is present', state.workflows.length >= 11, `${state.workflows.length} workflows`)
+  check('examples reuse agents instead of duplicating', state.agents.length < 40, `${state.agents.length} agents`)
+  check('every example workflow is present', state.workflows.length >= 12, `${state.workflows.length} workflows`)
 
   const failed = results.filter((result) => !result.ok)
   console.log(`\n${results.length - failed.length}/${results.length} checks passed`)

@@ -58,7 +58,7 @@ window.__ModuleLoader__.load({
 
     // ---------------------------------------------------------------- constants
 
-    const TYPE_LABEL = { text: '文本', json: 'JSON', number: '数值', list: '数组', image: '图片', file: '文件', dir: '目录', any: '任意' }
+    const TYPE_LABEL = { text: '文本', json: 'JSON', number: '数值', list: '数组', context: '上下文', image: '图片', file: '文件', dir: '目录', any: '任意' }
     const OUTPUT_TYPE_LABEL = { text: '文本', json: 'JSON', number: '数值', list: '数组', any: '任意' }
     const NODE_META = {
       agent: { label: 'Agent', color: 'var(--dsw-alias-brand-primary)' },
@@ -2322,6 +2322,15 @@ window.__ModuleLoader__.load({
           : props.fields.map(({ node, field }) => {
             const key = keyOf(node, field)
             const label = `${node.name || '输入'} · ${field.name}${field.required ? ' *' : ''}`
+            if (field.type === 'context') {
+              return h(Field, { key, label },
+                h(TextArea, {
+                  value: values[key] || '',
+                  rows: 5,
+                  placeholder: '可粘贴背景资料;在聊天框里运行时会自动带上对话上下文',
+                  onChange: (e) => setValues({ ...values, [key]: e.target.value }),
+                }))
+            }
             if (isDirField(field)) {
               return h(Field, { key, label },
                 h('div', { className: 'nr-media-pick' },

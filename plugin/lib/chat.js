@@ -32,7 +32,7 @@ export function registerArmedChat(ctx, { ops, armed, settings }) {
     if (!options || !Array.isArray(options.tools) || options.tools.length === 0) return next()
     const input = lastUserText(options.messages)
     if (!input) return next()
-    return runAsStream({ ctx, ops, settings, workflowId, input, guard })
+    return runAsStream({ ctx, ops, settings, workflowId, input, guard, messages: options.messages })
   }
 
   return ctx.on('llm/stream', handler)
@@ -54,13 +54,58 @@ function lastUserText(messages) {
   return ''
 }
 
-async function* runAsStream({ ops, settings, workflowId, input, guard }) {
+/** The first context-typed input field of a workflow, if any. */
+function contextFieldOf(workflow) {
+  for (const node of workflow.nodes || []) {
+    if (node.type !== 'input') continue
+    for (const field of node.fields || []) {
+      if (field.type === 'context') return field
+    }
+  }
+  return null
+}
+
+/** Render the conversation before the current message as plain context. */
+function conversationContext(messages) {
+  if (!Array.isArray(messages)) return ''
+  const lines = []
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index]
+    if (!message || message.role === 'system') continue
+    if (message.role === 'user' && index === lastUserIndex(messages)) continue
+    const text = (Array.isArray(message.content) ? message.content : [])
+      .filter((block) => block && block.type === 'text' && typeof block.text === 'string')
+      .map((block) => block.text)
+      .join('\n')
+      .trim()
+    if (!text) continue
+    const who = message.role === 'user' ? '用户' : message.role === 'assistant' ? '助手' : String(message.role)
+    lines.push(`${who}:${text}`)
+  }
+  return lines.slice(-12).join('\n\n').slice(-6000)
+}
+
+function lastUserIndex(messages) {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index] && messages[index].role === 'user') return index
+  }
+  return -1
+}
+
+async function* runAsStream({ ops, settings, workflowId, input, guard, messages }) {
   let reply
   guard.depth += 1
   try {
     const workflow = ops.get('workflow', workflowId)
     const inputs = workflowInputs(workflow, input)
     if (inputs.error) throw new Error(inputs.error)
+    // A context port receives the conversation so far, so solver nodes know
+    // what the question is really about.
+    const contextField = contextFieldOf(workflow)
+    if (contextField && !inputs.inputs[contextField.name]) {
+      const history = conversationContext(messages)
+      if (history) inputs.inputs[contextField.name] = history
+    }
     const run = await ops.run(workflow.id, inputs.inputs)
     const settled = await waitFor(ops, run.id, settings && settings.commandTimeoutMs)
     if (!settled) {

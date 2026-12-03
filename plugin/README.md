@@ -20,7 +20,7 @@ conditional edges and per-element fan-out.
   gets its output as a message, or the sender emits
   `<nightraid:send to="node">…</nightraid:send>` blocks to decide what to pass and where.
 
-**Ports** — `text`, `json`, `number`, `list`, `image`, `file`, `dir`, `any`
+**Ports** — `text`, `json`, `number`, `list`, `context`, `image`, `file`, `dir`, `any`
 (agent and team *outputs* are `text` / `json` / `number` / `list` / `any`).
 
 - Images ride as host attachments when the model accepts image input, else a described path.

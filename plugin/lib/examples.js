@@ -45,6 +45,124 @@ function textAgent(name, goal, systemPrompt, inputs = [PORT('text')]) {
 
 const EXAMPLES = [
   {
+    id: 'problem-analysis',
+    name: '问题分析:拆解 → 逐个解决 → 评审团裁决 → 重解',
+    description: '问题文本与上下文一起进入;先拆成子问题列表,每个子问题独立解决;三方评审团(正反双方 + 审判长)裁决,未解决则交给重解节点。',
+    features: ['上下文输入', '拆分', '评审团', '分支重试'],
+    async build(ops) {
+      const splitter = await ensureAgent(ops, '问题拆解员', {
+        name: '问题拆解员',
+        goal: '把用户的问题拆成 3-6 个可以独立解决的具体子问题。',
+        systemPrompt: '你是问题分析者。只输出子问题列表,每行一个,不要编号以外的解释。',
+        inputs: [PORT('problem'), PORT('context', 'context')],
+        outputs: [PORT('questions', 'list')],
+        outputFormat: 'text',
+      })
+      const solver = await ensureAgent(ops, '问题解决员', {
+        name: '问题解决员',
+        goal: '针对一个具体子问题给出可执行的解决步骤。',
+        systemPrompt: '你是问题解决者。结合上下文作答,给出可执行步骤,不要重复背景。',
+        inputs: [PORT('question'), PORT('context', 'context')],
+        outputs: [PORT('text')],
+        outputFormat: 'text',
+      })
+      const merger = await ensureAgent(ops, '方案汇总员', {
+        name: '方案汇总员',
+        goal: '把各子问题的解决方案汇总成一份完整草案。',
+        systemPrompt: '你是汇总者。按子问题顺序整理成一份草案,去重并标注依据。',
+        inputs: [PORT('solutions', 'list')],
+        outputs: [PORT('text')],
+        outputFormat: 'text',
+      })
+      const pro = await ensureAgent(ops, '正方评审', {
+        name: '正方评审',
+        goal: '论证这份方案能够解决问题,并指出关键前提。',
+        systemPrompt: '你是正方。支持方案,给出理由与前提。',
+        inputs: [PORT('draft'), PORT('context', 'context')],
+        outputs: [PORT('text')],
+        outputFormat: 'text',
+      })
+      const con = await ensureAgent(ops, '反方评审', {
+        name: '反方评审',
+        goal: '找出方案不能解决问题的环节与风险。',
+        systemPrompt: '你是反方。尽量挑出漏洞与缺口。',
+        inputs: [PORT('draft'), PORT('context', 'context')],
+        outputs: [PORT('text')],
+        outputFormat: 'text',
+      })
+      const chief = await ensureAgent(ops, '审判长', {
+        name: '审判长',
+        goal: '综合正反双方意见,裁决方案是否解决了问题,以「已解决」或「未解决」开头。',
+        systemPrompt: '你是审判长。第一行只写 已解决 或 未解决,然后给出理由与还缺什么。',
+        inputs: [PORT('draft'), PORT('context', 'context')],
+        outputs: [PORT('verdict')],
+        outputFormat: 'text',
+      })
+      const retry = await ensureAgent(ops, '重解员', {
+        name: '重解员',
+        goal: '根据审判意见补充解决草案,直接给出修订后的完整方案。',
+        systemPrompt: '你是重解者。针对审判意见补齐缺口,输出修订后的方案。',
+        inputs: [PORT('draft'), PORT('verdict'), PORT('context', 'context')],
+        outputs: [PORT('text')],
+        outputFormat: 'text',
+      })
+
+      const input = {
+        id: uid('input'),
+        type: 'input',
+        name: '问题',
+        position: { x: 40, y: 260 },
+        fields: [PORT('problem', 'text', { required: true }), PORT('context', 'context')],
+      }
+      const splitNode = { id: uid('agent'), type: 'agent', name: '问题拆解员', position: { x: 340, y: 140 }, ref: splitter.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } }
+      const solveNode = { id: uid('agent'), type: 'agent', name: '问题解决员', position: { x: 660, y: 60 }, ref: solver.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } }
+      const mergeNode = { id: uid('agent'), type: 'agent', name: '方案汇总员', position: { x: 980, y: 260 }, ref: merger.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } }
+      const proNode = { id: uid('agent'), type: 'agent', name: '正方评审', position: { x: 1300, y: 60 }, ref: pro.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } }
+      const conNode = { id: uid('agent'), type: 'agent', name: '反方评审', position: { x: 1300, y: 440 }, ref: con.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } }
+      const chiefNode = { id: uid('agent'), type: 'agent', name: '审判长', position: { x: 1300, y: 250 }, ref: chief.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } }
+      const condNode = { id: uid('condition'), type: 'condition', name: '未解决?', position: { x: 1620, y: 250 }, test: { kind: 'contains', value: '未解决' } }
+      const retryNode = { id: uid('agent'), type: 'agent', name: '重解员', position: { x: 1620, y: 440 }, ref: retry.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } }
+      const output = { id: uid('output'), type: 'output', name: '结论', position: { x: 1940, y: 260 }, fields: [PORT('text')], targetDir: '', naming: 'run' }
+
+      const edge = (from, fromPort, to, toPort, extra) => ({
+        id: uid('edge'),
+        from: { node: from, port: fromPort },
+        to: { node: to, port: toPort },
+        kind: 'data',
+        condition: null,
+        fork: false,
+        ...(extra || {}),
+      })
+
+      return ensureWorkflow(ops, {
+        name: '示例:问题分析编排器',
+        description: '问题 + 上下文 → 拆解 → 逐个解决 → 汇总 → 评审团裁决 → 未解决则重解',
+        nodes: [input, splitNode, solveNode, mergeNode, proNode, conNode, chiefNode, condNode, retryNode, output],
+        edges: [
+          edge(input.id, 'problem', splitNode.id, 'problem'),
+          edge(input.id, 'context', splitNode.id, 'context'),
+          edge(splitNode.id, 'questions', solveNode.id, 'question', { fork: true }),
+          edge(input.id, 'context', solveNode.id, 'context'),
+          edge(solveNode.id, 'text', mergeNode.id, 'solutions'),
+          edge(mergeNode.id, 'text', chiefNode.id, 'draft'),
+          edge(mergeNode.id, 'text', proNode.id, 'draft'),
+          edge(mergeNode.id, 'text', conNode.id, 'draft'),
+          edge(input.id, 'context', proNode.id, 'context'),
+          edge(input.id, 'context', conNode.id, 'context'),
+          edge(input.id, 'context', chiefNode.id, 'context'),
+          { id: uid('edge'), from: { node: proNode.id, port: '' }, to: { node: chiefNode.id, port: '' }, kind: 'interaction', rounds: 2, judge: chiefNode.id },
+          { id: uid('edge'), from: { node: conNode.id, port: '' }, to: { node: chiefNode.id, port: '' }, kind: 'interaction', rounds: 2, judge: chiefNode.id },
+          edge(chiefNode.id, 'verdict', condNode.id, 'in'),
+          edge(condNode.id, 'pass', output.id, 'text'),
+          edge(condNode.id, 'fail', retryNode.id, 'verdict'),
+          edge(mergeNode.id, 'text', retryNode.id, 'draft'),
+          edge(input.id, 'context', retryNode.id, 'context'),
+          edge(retryNode.id, 'text', output.id, 'text'),
+        ],
+      })
+    },
+  },
+  {
     id: 'basic',
     name: '基础:输入 → Agent → 输出',
     description: '最小的可用链路,适合先确认模型与运行链路是否正常。',
