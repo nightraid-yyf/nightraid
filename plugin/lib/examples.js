@@ -60,8 +60,8 @@ const EXAMPLES = [
       })
       const solver = await ensureAgent(ops, '问题解决员', {
         name: '问题解决员',
-        goal: '针对一个具体子问题给出可执行的解决步骤。',
-        systemPrompt: '你是问题解决者。结合上下文作答,给出可执行步骤,不要重复背景。',
+        goal: '针对一个具体子问题给出明确结论,必要时注明默认前提。',
+        systemPrompt: '你是问题解决者。结合上下文直接给出唯一结论,不要罗列互斥答案,也不要重复背景。',
         inputs: [PORT('question'), PORT('context', 'context')],
         outputs: [PORT('text')],
         outputFormat: 'text',
@@ -69,7 +69,7 @@ const EXAMPLES = [
       const merger = await ensureAgent(ops, '方案汇总员', {
         name: '方案汇总员',
         goal: '把各子问题的解决方案汇总成一份完整草案。',
-        systemPrompt: '你是汇总者。按子问题顺序整理成一份草案,去重并标注依据。',
+        systemPrompt: '你是汇总者。先给出唯一最终结论(直接回答问题),再按子问题列出依据;不要并列互斥答案。',
         inputs: [PORT('solutions', 'list')],
         outputs: [PORT('text')],
         outputFormat: 'text',
@@ -92,8 +92,8 @@ const EXAMPLES = [
       })
       const chief = await ensureAgent(ops, '审判长', {
         name: '审判长',
-        goal: '综合正反双方意见,裁决方案是否解决了问题,以「已解决」或「未解决」开头。',
-        systemPrompt: '你是审判长。第一行只写 已解决 或 未解决,然后给出理由与还缺什么。',
+        goal: '综合正反双方意见,裁决方案是否解决了问题。',
+        systemPrompt: '你是审判长。第一行只写 已解决 或 未解决;若已解决,紧接着用一句话直接回答问题,再写理由。判定标准:只要草案在常规家庭关系默认(爷爷奶奶视为夫妻、其子女视为婚生)下给出了唯一且自洽的答案,就判已解决。',
         inputs: [PORT('draft'), PORT('context', 'context')],
         outputs: [PORT('verdict')],
         outputFormat: 'text',

@@ -243,8 +243,9 @@ export function createEngine({ store, settings, ctx }) {
     const nodes = new Map(workflow.nodes.map((n) => [n.id, n]))
     const order = topoOrder(workflow) || workflow.nodes.map((n) => n.id)
     const resolve = (node) => nodePorts(node, resolveAgent, resolveTeam)
-    // Interaction edges never gate readiness: they only group a council.
-    const dataEdges = workflow.edges.filter((edge) => edge.kind !== 'interaction')
+    // Interaction edges only group a council; retry edges are bounded back
+    // edges handled after each wave. Neither participates in readiness.
+    const dataEdges = workflow.edges.filter((edge) => edge.kind !== 'interaction' && edge.kind !== 'retry')
     const incoming = groupEdges(dataEdges, (e) => e.to.node)
     const outgoing = groupEdges(dataEdges, (e) => e.from.node)
     const councils = councilGroups(workflow)
