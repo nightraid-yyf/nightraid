@@ -560,11 +560,22 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // ---------------------------------------------------------------- style injection
+
+    /** Insert the stylesheet once, for every surface (panel and composer row). */
+    function ensureStyles() {
+      if (document.getElementById('nightraid-styles') !== null) return
+      const style = document.createElement('style')
+      style.id = 'nightraid-styles'
+      style.textContent = CSS
+      document.head.appendChild(style)
+    }
+
     // ---------------------------------------------------------------- panel
 
     /** The main-panel surface: the same editor, sized by the shell. */
     function NightraidPanel() {
-      return h('div', { className: 'nr-root' }, h('style', null, CSS), h(Orchestrator, {}))
+      return h('div', { className: 'nr-root' }, h(Orchestrator, {}))
     }
 
     // ---------------------------------------------------------------- orchestrator
@@ -2871,6 +2882,8 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots'],
       apply(ctx) {
+        // The composer row renders outside the panel, so the sheet is global.
+        ensureStyles()
         // Same shape as the Automation tasks page: one main-panel key plus the
         // matching icon in the sidebar's global panel list.
         ctx.slots.inject('main', () =>
