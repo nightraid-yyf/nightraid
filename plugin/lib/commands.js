@@ -60,11 +60,8 @@ async function handle(invocation, { ops, settings, ctx }) {
     signal: invocation.signal,
   })
   if (outcome.error) return { kind: 'error', text: outcome.error }
-  if (outcome.appended) {
-    // The transcript already carries the reply; the command only leaves a
-    // small receipt so the run is attributable.
-    return { kind: 'success', text: `已运行「${outcome.name}」`, sourceEventSeq: outcome.appended }
-  }
+  // The command result carries the whole reply: it belongs to this invocation,
+  // so a later message cannot reorder or drop it.
   return { kind: 'success', text: outcome.reply }
 }
 
@@ -232,13 +229,12 @@ export async function executeWorkflowInChat({ ops, ctx, agent, workflow, inputs,
     return { error: '运行已取消。', runId: run.id }
   }
   const reply = summarize(settled)
-  const appended = appendChatReply(ctx, agent, reply, defaults)
   return {
     runId: run.id,
     status: settled.status,
     name: settled.workflowName || settled.workflowId,
     reply,
-    appended,
+    appended: null,
   }
 }
 
@@ -253,65 +249,6 @@ function attribution(run) {
   const failed = Object.values(run.nodes || {}).filter((node) => node.status === 'failed').length
   return `_${run.workflowName || run.workflowId} · ${statusLabel(run.status)} · ${elapsed}s`
     + `${failed ? ` · ${failed} 个节点失败` : ''}_`
-}
-
-/**
- * Append the result as a real assistant message in a synthetic turn, so it
- * reads — and is remembered — like a normal reply. Returns the new event's seq,
- * or null when the session is unavailable or a turn is still open.
- */
-function appendChatReply(ctx, agent, text, defaults) {
-  if (!ctx || !agent || !text || typeof ctx.get !== 'function') return null
-  const sessions = ctx.get('sessions')
-  if (!sessions || typeof sessions.get !== 'function') return null
-  let session
-  try {
-    session = sessions.get(agent.id)
-  } catch {
-    return null
-  }
-  if (!session || typeof session.append !== 'function' || typeof session.ownEvents !== 'function') return null
-
-  try {
-    const events = session.ownEvents()
-    let lastTurn = 0
-    let insideTurn = false
-    for (let index = events.length - 1; index >= 0; index -= 1) {
-      const event = events[index]
-      if (event.type === 'turn/start') {
-        insideTurn = true
-        lastTurn = Math.max(lastTurn, Number(event.data && event.data.turn) || 0)
-        break
-      }
-      if (event.type === 'turn/end') {
-        lastTurn = Math.max(lastTurn, Number(event.data && event.data.turn) || 0)
-        break
-      }
-    }
-    if (insideTurn) return null
-
-    const turn = lastTurn + 1
-    const provider = (defaults && defaults.provider) || 'nightraid'
-    const model = (defaults && defaults.model) || 'orchestrator'
-    session.append('turn/start', { turn })
-    session.append('step/start', { turn, step: 1 })
-    const message = session.append('assistant/message', {
-      turn,
-      step: 1,
-      message: {
-        role: 'assistant',
-        id: `msg-nightraid-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
-        content: [{ type: 'text', text }],
-        source: { kind: 'model', provider, model },
-      },
-      stream: [],
-    }, { surfaceOp: 'append' })
-    session.append('step/end', { turn, step: 1 })
-    session.append('turn/end', { turn, reason: { kind: 'completed' } })
-    return message.seq
-  } catch {
-    return null
-  }
 }
 
 /**
