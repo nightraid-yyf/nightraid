@@ -392,19 +392,36 @@ window.__ModuleLoader__.load({
       .nr-edge.interaction{stroke:var(--dsw-alias-state-warn-primary);stroke-width:1.8;stroke-dasharray:2 5}
       .nr-edge.interaction.sel{stroke-width:2.6}
 
+      /* Same chip chrome as the permission control next to it. */
       .nr-run-control{display:inline-flex;align-items:center;gap:4px;min-width:0}
-      .nr-run-trigger{position:relative;display:inline-flex;align-items:center}
-      .nr-run-triggerIcon{position:absolute;left:8px;top:50%;transform:translateY(-50%);
-        display:inline-flex;color:var(--dsw-alias-label-secondary);pointer-events:none}
-      .nr-run-triggerIcon svg{width:14px;height:14px;display:block}
-      .nr-run-select{appearance:none;-webkit-appearance:none;border:none;outline:none;background:0 0;
-        height:28px;border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-secondary);cursor:pointer;
-        font-size:13px;font-weight:500;line-height:20px;padding:0 18px 0 26px;max-width:220px;min-width:0;
-        text-overflow:ellipsis}
-      .nr-run-select:hover{background:var(--dsw-alias-interactive-bg-hover)}
+      .nr-run-trigger{position:relative;display:inline-flex;align-items:center;min-width:0}
+      .nr-run-select{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:220px;height:28px;
+        padding:0 4px 0 8px;border:none;border-radius:var(--dsw-radius-sm);outline:none;background:transparent;
+        color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px;font-weight:500;cursor:pointer}
+      @media (hover:hover){.nr-run-select:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}}
       .nr-run-select:focus-visible{box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
-      .nr-run-caret{position:absolute;right:4px;top:50%;transform:translateY(-50%);pointer-events:none;
-        color:var(--dsw-alias-label-secondary);font-size:9px;line-height:1}
+      .nr-run-select:disabled{color:var(--dsw-alias-label-dimmed);cursor:default}
+      .nr-run-triggerIcon{display:inline-flex;flex:0 0 auto}
+      .nr-run-triggerIcon svg{width:14px;height:14px;display:block}
+      .nr-run-selectLabel{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .nr-run-caret{display:inline-flex;flex:0 0 auto;color:var(--dsw-alias-label-caption);
+        transition:transform 120ms ease}
+      .nr-run-caret.open{transform:rotate(180deg)}
+      .nr-run-caret svg{width:14px;height:14px;display:block}
+      /* Same menu surface as the shared Menu primitive: elevation stroke, no border. */
+      .nr-run-menu{position:absolute;bottom:calc(100% + 4px);left:0;right:0;z-index:100;box-sizing:border-box;
+        display:flex;flex-direction:column;min-width:min(220px,100%);max-height:320px;overflow:hidden;padding:4px;
+        border:0;border-radius:var(--dsw-radius-lg);background:var(--dsw-specific-menu);
+        backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);
+        box-shadow:var(--dsw-elevation-prominent);outline:none}
+      .nr-run-option{display:flex;align-items:center;gap:6px;width:100%;min-height:34px;padding:6px 8px;border:none;
+        border-radius:var(--dsw-radius-md);background:transparent;color:var(--dsw-alias-label-primary);
+        font-size:13px;line-height:20px;text-align:left;cursor:pointer}
+      .nr-run-option:hover{background:var(--dsw-alias-interactive-bg-hover)}
+      .nr-run-optionLabel{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .nr-run-check{margin-left:auto;display:inline-flex;color:var(--dsw-alias-label-primary);visibility:hidden}
+      .nr-run-check svg{width:14px;height:14px;display:block}
+      .nr-run-option[aria-selected="true"] .nr-run-check{visibility:visible}
       .nr-run-input{height:28px;width:200px;border-radius:var(--dsw-radius-sm);border:.5px solid var(--dsw-alias-border-l2);
         background:transparent;color:var(--dsw-alias-label-primary);font-size:13px;padding:0 8px;outline:none}
       .nr-run-input::placeholder{color:var(--dsw-alias-label-tertiary)}
@@ -2792,6 +2809,24 @@ window.__ModuleLoader__.load({
       const [text, setText] = useState('')
       const [busy, setBusy] = useState(false)
       const [note, setNote] = useState('')
+      const [open, setOpen] = useState(false)
+      const rootRef = useRef(null)
+      // Close on outside press or Escape, like the shared Menu.
+      useEffect(() => {
+        if (!open) return undefined
+        const onPointerDown = (event) => {
+          const root = rootRef.current
+          if (root && !root.contains(event.target)) setOpen(false)
+        }
+        const onKeyDown = (event) => { if (event.key === 'Escape') setOpen(false) }
+        document.addEventListener('mousedown', onPointerDown)
+        document.addEventListener('keydown', onKeyDown)
+        return () => {
+          document.removeEventListener('mousedown', onPointerDown)
+          document.removeEventListener('keydown', onKeyDown)
+        }
+      }, [open])
+      useEffect(() => { setOpen(false) }, [props.sessionId])
       useEffect(() => {
         let alive = true
         api('GET', '/state')
@@ -2819,38 +2854,60 @@ window.__ModuleLoader__.load({
           setBusy(false)
         }
       }
-      return h('div', { className: 'nr-run-control' },
-        h('span', { className: 'nr-run-trigger' },
-          h('span', { className: 'nr-run-triggerIcon' },
-            h('svg', { viewBox: '0 0 14 14', fill: 'none', 'aria-hidden': 'true' },
-              h('rect', { x: 1, y: 1, width: 5, height: 5, rx: 1.5, stroke: 'currentColor' }),
-              h('rect', { x: 8, y: 8, width: 5, height: 5, rx: 1.5, stroke: 'currentColor' }),
-              h('path', { d: 'M6 3.5h3.5V8', stroke: 'currentColor', strokeLinecap: 'round' }))),
-          h('select', {
-            className: 'nr-run-select',
-            value: choice || '',
-            title: '选择要运行的工作流(默认为关)',
-            onChange: (event) => setChoice(event.target.value),
+      const options = [{ id: '', name: '编排器:关' }].concat(
+        workflows.map((workflow) => ({ id: workflow.id, name: workflow.name })))
+      const currentLabel = current ? current.name : '编排器:关'
+
+      const triggerIcon = h('span', { className: 'nr-run-triggerIcon', 'aria-hidden': 'true' },
+        h('svg', { viewBox: '0 0 16 16', fill: 'none' },
+          h('rect', { x: 1.75, y: 1.75, width: 5, height: 5, rx: 1.5, stroke: 'currentColor', strokeWidth: 1.25 }),
+          h('rect', { x: 9.25, y: 9.25, width: 5, height: 5, rx: 1.5, stroke: 'currentColor', strokeWidth: 1.25 }),
+          h('path', { d: 'M6.75 4.25h3.5v3.5', stroke: 'currentColor', strokeWidth: 1.25, strokeLinecap: 'round' })))
+
+      const caretIcon = h('span', { className: open ? 'nr-run-caret open' : 'nr-run-caret', 'aria-hidden': 'true' },
+        h('svg', { viewBox: '0 0 16 16', fill: 'none' },
+          h('path', { d: 'M4 6.25 8 10.25 12 6.25', stroke: 'currentColor', strokeWidth: 1.25, strokeLinecap: 'round', strokeLinejoin: 'round' })))
+
+      const trigger = h('span', { className: 'nr-run-trigger', ref: rootRef },
+        h('button', {
+          className: 'nr-run-select',
+          type: 'button',
+          'aria-haspopup': 'listbox',
+          'aria-expanded': open ? 'true' : 'false',
+          title: '选择要运行的工作流(默认为关)',
+          onClick: () => setOpen(!open),
+        }, triggerIcon, h('span', { className: 'nr-run-selectLabel' }, currentLabel), caretIcon),
+        open ? h('div', { className: 'nr-run-menu', role: 'listbox', 'aria-label': '工作流' },
+          options.map((item) => h('button', {
+            key: item.id || 'off',
+            type: 'button',
+            role: 'option',
+            'aria-selected': item.id === choice ? 'true' : 'false',
+            className: 'nr-run-option',
+            onClick: () => { setOpen(false); setChoice(item.id) },
           },
-          h('option', { value: '' }, '编排器:关'),
-          workflows.map((workflow) => h('option', { key: workflow.id, value: workflow.id }, workflow.name))),
-          h('span', { className: 'nr-run-caret' }, '▾')),
-        current
-          ? h(React.Fragment, null,
-            h('input', {
-              className: 'nr-run-input',
-              value: text,
-              placeholder: '输入内容…',
-              onChange: (event) => setText(event.target.value),
-              onKeyDown: (event) => {
-                if (event.key === 'Enter' && !event.shiftKey) {
-                  event.preventDefault()
-                  runNow()
-                }
-              },
-            }),
-            h('button', { className: 'nr-run-go', type: 'button', disabled: busy, onClick: runNow }, busy ? '运行中…' : '运行'))
-          : null,
+          h('span', { className: 'nr-run-optionLabel' }, item.name),
+          h('span', { className: 'nr-run-check', 'aria-hidden': 'true' },
+            h('svg', { viewBox: '0 0 16 16', fill: 'none' },
+              h('path', { d: 'M3.5 8.5 6.5 11.5 12.5 5', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' }))))))
+          : null)
+
+      return h('div', { className: 'nr-run-control' },
+        trigger,
+        current ? h(React.Fragment, null,
+          h('input', {
+            className: 'nr-run-input',
+            value: text,
+            placeholder: '输入内容…',
+            onChange: (event) => setText(event.target.value),
+            onKeyDown: (event) => {
+              if (event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault()
+                runNow()
+              }
+            },
+          }),
+          h('button', { className: 'nr-run-go', type: 'button', disabled: busy, onClick: runNow }, busy ? '运行中…' : '运行')) : null,
         note ? h('span', { className: 'nr-run-note', title: note }, note) : null)
     }
 
