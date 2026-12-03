@@ -103,6 +103,7 @@ export function emptyTeam(patch = {}) {
     lead: '',
     rounds: 1,
     synthesis: 'lead',
+    workflowId: '',
     inputs: [{ name: 'text', type: 'text', description: '任务输入', required: false }],
     outputs: [{ name: 'text', type: 'text', description: '汇总结果' }],
     createdAt: 0,
@@ -128,13 +129,15 @@ export function normalizeTeam(input, previous) {
     lead: str(src.lead, base.lead).trim(),
     rounds: clampInt(src.rounds ?? base.rounds, 1, 6, 1),
     synthesis: ['lead', 'concat', 'merge-json'].includes(src.synthesis) ? src.synthesis : (base.synthesis || 'lead'),
+    workflowId: cleanId(src.workflowId ?? base.workflowId),
     inputs: normalizePorts(src.inputs ?? base.inputs, 'inputs', errors, { allowEmpty: true }),
     outputs: normalizePorts(src.outputs ?? base.outputs, 'outputs', errors, { allowEmpty: false, types: OUTPUT_PORT_TYPES }),
     createdAt: num(base.createdAt, 0),
     updatedAt: now(),
   }
   if (!team.name) errors.push('name 不能为空')
-  if (team.members.length === 0) errors.push('team 至少需要一名成员')
+  if (!team.workflowId && team.members.length === 0) errors.push('team 至少需要一名成员,或绑定一个工作流')
+  if (team.workflowId && team.workflowId === team.id) errors.push('team 不能引用自身')
   if (team.lead && !team.members.includes(team.lead)) errors.push(`lead "${team.lead}" 不在成员列表中`)
   if ((team.pattern === 'supervisor' || team.pattern === 'debate') && !team.lead && team.members.length > 1) {
     team.lead = team.members[team.members.length - 1]
@@ -188,10 +191,13 @@ export function emptyNode(type, patch = {}) {
 export function emptyEdge(from, to, patch = {}) {
   return {
     id: createId('edge'),
-    from: { node: from.node, port: from.port },
-    to: { node: to.node, port: to.port },
+    from: { node: from.node, port: from.port || '' },
+    to: { node: to.node, port: to.port || '' },
+    kind: 'data',
     condition: null,
     fork: false,
+    rounds: 2,
+    judge: '',
     ...patch,
   }
 }
@@ -273,12 +279,16 @@ export function normalizeEdge(raw, errors) {
   const src = isObject(raw) ? raw : {}
   const from = isObject(src.from) ? src.from : {}
   const to = isObject(src.to) ? src.to : {}
+  const kind = src.kind === 'interaction' ? 'interaction' : 'data'
   return {
     id: cleanId(src.id) || createId('edge'),
-    from: { node: str(from.node, ''), port: str(from.port, '') },
-    to: { node: str(to.node, ''), port: str(to.port, '') },
-    condition: src.condition ? normalizeCondition(src.condition, errors) : null,
-    fork: Boolean(src.fork),
+    from: { node: str(from.node, ''), port: kind === 'interaction' ? '' : str(from.port, '') },
+    to: { node: str(to.node, ''), port: kind === 'interaction' ? '' : str(to.port, '') },
+    kind,
+    condition: kind === 'interaction' ? null : (src.condition ? normalizeCondition(src.condition, errors) : null),
+    fork: kind === 'interaction' ? false : Boolean(src.fork),
+    rounds: clampInt(src.rounds ?? 2, 1, 6, 2),
+    judge: cleanId(src.judge),
   }
 }
 

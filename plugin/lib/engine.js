@@ -29,19 +29,11 @@ export function createEngine({ store, settings, ctx }) {
 
   // ------------------------------------------------------------ public
 
-  function startRun({ workflowId, inputs, title }) {
-    const workflow = store.get('workflows', workflowId)
-    if (!workflow) throw new Error(`workflow 不存在: ${workflowId}`)
-    const errors = validateWorkflow(workflow, resolveAgent, resolveTeam)
-    if (errors.length) {
-      const error = new Error(`工作流校验失败: ${errors.join('; ')}`)
-      error.errors = errors
-      throw error
-    }
+  function buildRun(workflow, inputs, extra) {
     const run = {
       id: createId('run'),
       workflowId: workflow.id,
-      workflowName: title || workflow.name,
+      workflowName: (extra && extra.title) || workflow.name,
       status: 'running',
       startedAt: Date.now(),
       endedAt: 0,
@@ -51,6 +43,9 @@ export function createEngine({ store, settings, ctx }) {
       edges: {},
       log: [],
       usage: { inputTokens: 0, outputTokens: 0 },
+      parentRunId: (extra && extra.parentRunId) || null,
+      parentNodeId: (extra && extra.parentNodeId) || null,
+      depth: (extra && extra.depth) || 0,
     }
     for (const node of workflow.nodes) {
       run.nodes[node.id] = {
@@ -66,6 +61,19 @@ export function createEngine({ store, settings, ctx }) {
         usage: null,
       }
     }
+    return run
+  }
+
+  function startRun({ workflowId, inputs, title }) {
+    const workflow = store.get('workflows', workflowId)
+    if (!workflow) throw new Error(`workflow 不存在: ${workflowId}`)
+    const errors = validateWorkflow(workflow, resolveAgent, resolveTeam)
+    if (errors.length) {
+      const error = new Error(`工作流校验失败: ${errors.join('; ')}`)
+      error.errors = errors
+      throw error
+    }
+    const run = buildRun(workflow, inputs, { title })
     edgeIndex.set(run.id, groupEdges(workflow.edges, (e) => e.from.node))
     active.set(run.id, run)
     const controller = new AbortController()
@@ -80,6 +88,55 @@ export function createEngine({ store, settings, ctx }) {
       finalize(run)
     })
     return snapshot(run)
+  }
+
+  /**
+   * A team backed by a workflow runs that graph as a nested run, then maps its
+   * output fields onto the team's output ports.
+   */
+  async function runSubWorkflow(team, node, inputs, run, signal) {
+    const workflow = store.get('workflows', team.workflowId)
+    if (!workflow) throw new Error(`team「${team.name}」引用的工作流不存在: ${team.workflowId}`)
+    const depth = (run.depth || 0) + 1
+    if (depth > 3) throw new Error('工作流嵌套超过 3 层,疑似循环引用')
+    const sub = buildRun(workflow, inputs, {
+      title: workflow.name,
+      parentRunId: run.id,
+      parentNodeId: node.id,
+      depth,
+    })
+    edgeIndex.set(sub.id, groupEdges(workflow.edges, (e) => e.from.node))
+    active.set(sub.id, sub)
+    const controller = new AbortController()
+    controllers.set(sub.id, controller)
+    if (signal) {
+      if (signal.aborted) controller.abort()
+      else signal.addEventListener('abort', () => {
+        try {
+          controller.abort()
+        } catch {
+          // ignore
+        }
+      }, { once: true })
+    }
+    store.saveRun(sub)
+    pushLog(run, node.id, 'info', `进入子工作流「${workflow.name}」`)
+    try {
+      await execute(sub, workflow, controller.signal)
+    } catch (error) {
+      pushLog(run, node.id, 'error', `子工作流失败: ${error && error.message ? error.message : String(error)}`)
+    }
+    const flattened = {}
+    for (const value of Object.values(sub.outputs || {})) {
+      if (value && typeof value === 'object' && !Array.isArray(value)) Object.assign(flattened, value)
+    }
+    const outputs = {}
+    for (const port of team.outputs || []) {
+      if (flattened[port.name] !== undefined) outputs[port.name] = flattened[port.name]
+      else if (flattened.text !== undefined) outputs[port.name] = flattened.text
+      else outputs[port.name] = ''
+    }
+    return { outputs, usage: sub.usage, sessions: [], subRunId: sub.id, subStatus: sub.status }
   }
 
   function getRun(id) {
@@ -183,11 +240,37 @@ export function createEngine({ store, settings, ctx }) {
     const nodes = new Map(workflow.nodes.map((n) => [n.id, n]))
     const order = topoOrder(workflow) || workflow.nodes.map((n) => n.id)
     const resolve = (node) => nodePorts(node, resolveAgent, resolveTeam)
-    const incoming = groupEdges(workflow.edges, (e) => e.to.node)
-    const outgoing = groupEdges(workflow.edges, (e) => e.from.node)
+    // Interaction edges never gate readiness: they only group a council.
+    const dataEdges = workflow.edges.filter((edge) => edge.kind !== 'interaction')
+    const incoming = groupEdges(dataEdges, (e) => e.to.node)
+    const outgoing = groupEdges(dataEdges, (e) => e.from.node)
+    const councils = councilGroups(workflow)
     let remaining = new Set(nodes.keys())
     let stuck = false
     pushLog(run, null, 'info', `开始运行「${run.workflowName}」,共 ${nodes.size} 个节点`)
+
+    const evaluate = (id) => {
+      const edges = incoming.get(id) || []
+      if (!edges.every((e) => TERMINAL.has((run.nodes[e.from.node] || {}).status))) return { ready: false }
+      const failedSource = edges.some((e) => ['failed', 'blocked'].includes((run.nodes[e.from.node] || {}).status))
+      if (failedSource) return { ready: true, blocked: true }
+      const dataEdges = edges.filter((e) => e.kind !== 'interaction')
+      if (dataEdges.length === 0) return { ready: true, taken: [] }
+      const satisfied = dataEdges.filter((e) => run.edges[e.id] && run.edges[e.id].taken)
+      if (satisfied.length === 0) return { ready: true, skipped: true }
+      return { ready: true, taken: satisfied.filter((e) => Boolean(e.to.port)) }
+    }
+
+    const finishNode = (id, status, error, message, level) => {
+      const state = run.nodes[id]
+      if (!state || TERMINAL.has(state.status)) return
+      state.status = status
+      state.error = error || null
+      state.endedAt = Date.now()
+      remaining.delete(id)
+      settleEdges(run, id, outgoing.get(id) || [], status === 'skipped')
+      if (message) pushLog(run, id, level || 'info', message)
+    }
 
     while (remaining.size > 0) {
       if (runSignal.aborted) {
@@ -204,31 +287,51 @@ export function createEngine({ store, settings, ctx }) {
           progressed = true
           continue
         }
-        const edges = incoming.get(id) || []
-        const sourcesTerminal = edges.every((e) => TERMINAL.has((run.nodes[e.from.node] || {}).status))
-        if (!sourcesTerminal) continue
-        const failedSource = edges.some((e) => ['failed', 'blocked'].includes((run.nodes[e.from.node] || {}).status))
-        if (failedSource) {
-          run.nodes[id].status = 'blocked'
-          run.nodes[id].error = '上游节点失败或被阻断'
-          run.nodes[id].endedAt = Date.now()
-          remaining.delete(id)
-          settleEdges(run, id, outgoing.get(id) || [])
-          pushLog(run, id, 'warn', '上游失败,节点被阻断')
+
+        const group = councils.get(id)
+        if (group) {
+          // A council only starts once every member is ready, so the first
+          // remaining member drives the whole group.
+          const leader = group.members.find((member) => remaining.has(member))
+          if (leader !== id) continue
+          const members = group.members.filter((member) => remaining.has(member))
+          const evaluations = members.map((member) => ({ id: member, ...evaluate(member) }))
+          if (evaluations.some((entry) => !entry.ready)) continue
+          let finished = false
+          for (const entry of evaluations) {
+            if (entry.blocked) {
+              finishNode(entry.id, 'blocked', '上游节点失败或被阻断', '上游失败,节点被阻断', 'warn')
+              finished = true
+            } else if (entry.skipped) {
+              finishNode(entry.id, 'skipped', null, '入边条件均未触发,跳过')
+              finished = true
+            }
+          }
+          const runnable = evaluations
+            .filter((entry) => !entry.blocked && !entry.skipped && remaining.has(entry.id))
+            .map((entry) => ({ node: nodes.get(entry.id), taken: entry.taken }))
+          if (runnable.length > 0) {
+            wave.push({ council: group, members: runnable })
+            progressed = true
+          } else if (finished) {
+            progressed = true
+          }
+          continue
+        }
+
+        const evaluation = evaluate(id)
+        if (!evaluation.ready) continue
+        if (evaluation.blocked) {
+          finishNode(id, 'blocked', '上游节点失败或被阻断', '上游失败,节点被阻断', 'warn')
           progressed = true
           continue
         }
-        const satisfied = edges.filter((e) => run.edges[e.id] && run.edges[e.id].taken)
-        if (edges.length > 0 && satisfied.length === 0) {
-          run.nodes[id].status = 'skipped'
-          run.nodes[id].endedAt = Date.now()
-          remaining.delete(id)
-          settleEdges(run, id, outgoing.get(id) || [], true)
-          pushLog(run, id, 'info', '入边条件均未触发,跳过')
+        if (evaluation.skipped) {
+          finishNode(id, 'skipped', null, '入边条件均未触发,跳过')
           progressed = true
           continue
         }
-        wave.push({ node, taken: satisfied.filter((edge) => Boolean(edge.to.port)) })
+        wave.push({ node, taken: evaluation.taken })
       }
 
       if (wave.length > 0) {
@@ -246,7 +349,19 @@ export function createEngine({ store, settings, ctx }) {
         stuck = true
         break
       }
-      for (const { node } of wave) remaining.delete(node.id)
+      for (const item of wave) {
+        if (item.council) {
+          for (const member of item.members) {
+            const state = run.nodes[member.node.id]
+            if (state && TERMINAL.has(state.status)) {
+              settleEdges(run, member.node.id, outgoing.get(member.node.id) || [])
+            }
+            remaining.delete(member.node.id)
+          }
+        } else {
+          remaining.delete(item.node.id)
+        }
+      }
     }
 
     if (runSignal.aborted) run.status = 'cancelled'
@@ -267,14 +382,18 @@ export function createEngine({ store, settings, ctx }) {
         const index = cursor++
         const item = wave[index]
         if (runSignal.aborted) {
-          const state = run.nodes[item.node.id]
-          if (state && !TERMINAL.has(state.status)) {
-            state.status = 'cancelled'
-            state.endedAt = Date.now()
+          const targets = item.council ? item.members.map((member) => member.node.id) : [item.node.id]
+          for (const id of targets) {
+            const state = run.nodes[id]
+            if (state && !TERMINAL.has(state.status)) {
+              state.status = 'cancelled'
+              state.endedAt = Date.now()
+            }
           }
           continue
         }
-        await runNode(item, run, resolve, runSignal)
+        if (item.council) await runCouncil(item, run, runSignal)
+        else await runNode(item, run, resolve, runSignal)
       }
     })
     await Promise.all(workers)
@@ -302,6 +421,7 @@ export function createEngine({ store, settings, ctx }) {
         state.outputs = result && result.outputs ? result.outputs : {}
         state.usage = result && result.usage ? result.usage : null
         state.sessions = result && result.sessions ? result.sessions : []
+        state.subRunId = (result && result.subRunId) || null
         if (state.usage) addUsage(run, state.usage)
         state.status = 'done'
         pushLog(run, node.id, 'info', '完成')
@@ -426,6 +546,134 @@ export function createEngine({ store, settings, ctx }) {
     return (index && index.get(nodeId)) || []
   }
 
+  /**
+   * A council is the group of agent nodes linked by interaction edges: they
+   * take turns, see each other's latest answer, and a chosen judge delivers
+   * the verdict.
+   */
+  async function runCouncil({ council, members }, run, runSignal) {
+    const config = council.config
+    const rounds = Math.max(1, Math.min(6, Number(config.rounds) || 2))
+    const infos = []
+    try {
+      for (const member of members) {
+        const agent = resolveAgent(member.node.ref)
+        if (!agent) throw new Error(`评审团节点「${member.node.name}」没有可用的 agent`)
+        const state = run.nodes[member.node.id]
+        state.status = 'running'
+        state.startedAt = Date.now()
+        state.sessions = []
+        infos.push({ ...member, agent, state, sessions: [], usage: { inputTokens: 0, outputTokens: 0 } })
+      }
+    } catch (error) {
+      for (const member of members) {
+        const state = run.nodes[member.node.id]
+        if (state && !TERMINAL.has(state.status)) {
+          state.status = 'failed'
+          state.error = error.message
+          state.endedAt = Date.now()
+        }
+      }
+      pushLog(run, null, 'error', `评审团无法开始: ${error.message}`)
+      return
+    }
+
+    const judgeId = config.judge && infos.some((info) => info.node.id === config.judge) ? config.judge : ''
+    const answers = new Map()
+    const nameOf = (id) => {
+      const info = infos.find((entry) => entry.node.id === id)
+      return info ? (info.agent.name || info.node.id) : id
+    }
+    const addUsage = (info, usage) => {
+      if (!usage) return
+      info.usage.inputTokens += Number(usage.inputTokens || 0)
+      info.usage.outputTokens += Number(usage.outputTokens || 0)
+    }
+    pushLog(run, null, 'info', `评审团开始:${infos.map((info) => info.agent.name).join('、')},共 ${rounds} 轮`)
+
+    try {
+      for (let round = 1; round <= rounds; round += 1) {
+        const results = await Promise.all(infos.map(async (info) => {
+          const inputs = {}
+          for (const edge of info.taken) {
+            const entry = run.edges[edge.id]
+            if (entry && entry.taken) inputs[edge.to.port] = entry.value
+          }
+          const peers = [...answers.entries()]
+            .filter(([id]) => id !== info.node.id)
+            .map(([id, text]) => ({ name: nameOf(id), text }))
+          const result = await runAgentCall(info.agent, info.node, inputs, run, runSignal, {
+            role: 'council',
+            round,
+            rounds,
+            peers,
+            instruction: round === 1
+              ? '你是评审团成员。请独立给出你的判断与依据,不要假设能看到他人意见。'
+              : '以上是其他评审上一轮的意见。请给出你本轮的最终结论:明确同意或反对哪一方,并给出理由。',
+          })
+          return { info, result }
+        }))
+        for (const { info, result } of results) {
+          answers.set(info.node.id, result.text)
+          if (result.session) info.sessions.push({ ...result.session, role: 'council', round })
+          addUsage(info, result.usage)
+        }
+        pushLog(run, null, 'info', `评审团第 ${round} 轮完成`)
+      }
+
+      if (judgeId) {
+        const judge = infos.find((info) => info.node.id === judgeId)
+        const inputs = {}
+        for (const edge of judge.taken) {
+          const entry = run.edges[edge.id]
+          if (entry && entry.taken) inputs[edge.to.port] = entry.value
+        }
+        const reports = infos
+          .filter((info) => info.node.id !== judgeId)
+          .map((info) => ({ name: nameOf(info.node.id), text: answers.get(info.node.id) || '' }))
+        const verdict = await runAgentCall(judge.agent, judge.node, inputs, run, runSignal, {
+          role: 'verdict',
+          reports,
+          instruction: '你是首席评审。请综合各成员的最终意见,给出明确结论(通过 / 不通过 / 需要补充),并列出关键理由与仍存分歧。',
+        })
+        answers.set(judgeId, verdict.text)
+        if (verdict.session) judge.sessions.push({ ...verdict.session, role: 'verdict' })
+        addUsage(judge, verdict.usage)
+        pushLog(run, null, 'info', `评审团裁决完成:${judge.agent.name}`)
+      }
+    } catch (error) {
+      for (const info of infos) {
+        if (!TERMINAL.has(info.state.status)) {
+          info.state.status = 'failed'
+          info.state.error = error.message
+          info.state.endedAt = Date.now()
+        }
+      }
+      pushLog(run, null, 'error', `评审团失败: ${error.message}`)
+      return
+    }
+
+    for (const info of infos) {
+      const text = answers.get(info.node.id) || ''
+      info.state.outputs = shapeAgentOutputs(info.agent, info.node, text)
+      info.state.sessions = info.sessions
+      info.state.usage = info.usage
+      info.state.status = 'done'
+      info.state.endedAt = Date.now()
+      info.state.council = {
+        rounds,
+        judge: judgeId ? nameOf(judgeId) : '',
+        members: infos.map((entry) => ({
+          node: entry.node.id,
+          name: entry.agent.name,
+          role: entry.node.id === judgeId ? 'judge' : 'member',
+        })),
+      }
+      warnMissingNumbers(run, info.node, info.agent, info.state.outputs)
+    }
+    pushLog(run, null, 'info', '评审团完成')
+  }
+
   // ------------------------------------------------------------ node kinds
 
   async function executeNode(node, context) {
@@ -495,6 +743,10 @@ export function createEngine({ store, settings, ctx }) {
     const team = resolveTeam(node.ref)
     if (!team) throw new Error(`team 不存在: ${node.ref}`)
     const { inputs, run, signal } = context
+    if (team.workflowId) {
+      const result = await runSubWorkflow(team, node, inputs, run, signal)
+      return { outputs: result.outputs, usage: result.usage, sessions: [], subRunId: result.subRunId }
+    }
     const result = await runTeamCall(team, node, inputs, run, signal)
     const outputs = shapeAgentOutputs(team, node, result.text)
     outputs.members = result.members
@@ -871,6 +1123,7 @@ export function createEngine({ store, settings, ctx }) {
     const state = run.nodes[sourceId]
     const outputs = (state && state.outputs) || {}
     for (const edge of edges) {
+      if (edge.kind === 'interaction') continue
       let taken = false
       let value
       if (!forceSkip && state && state.status === 'done') {
@@ -1018,6 +1271,9 @@ export function createEngine({ store, settings, ctx }) {
       log: cloneJson(run.log),
       usage: cloneJson(run.usage),
       files: cloneJson(run.files || []),
+      parentRunId: run.parentRunId || null,
+      parentNodeId: run.parentNodeId || null,
+      depth: run.depth || 0,
     }
   }
 
@@ -1295,6 +1551,50 @@ function groupEdges(edges, keyOf) {
   return map
 }
 
+/**
+ * Group agent nodes connected by interaction edges into councils, with the
+ * rounds and judge resolved from those edges.
+ */
+function councilGroups(workflow) {
+  const parent = new Map()
+  for (const node of workflow.nodes) parent.set(node.id, node.id)
+  const find = (id) => {
+    let current = id
+    while (parent.get(current) !== current) current = parent.get(current)
+    let walk = id
+    while (parent.get(walk) !== current) {
+      const next = parent.get(walk)
+      parent.set(walk, current)
+      walk = next
+    }
+    return current
+  }
+  const interaction = workflow.edges.filter((edge) => edge.kind === 'interaction')
+  for (const edge of interaction) {
+    if (!parent.has(edge.from.node) || !parent.has(edge.to.node)) continue
+    const a = find(edge.from.node)
+    const b = find(edge.to.node)
+    if (a !== b) parent.set(a, b)
+  }
+  const groups = new Map()
+  for (const node of workflow.nodes) {
+    const root = find(node.id)
+    if (!groups.has(root)) groups.set(root, [])
+    groups.get(root).push(node.id)
+  }
+  const result = new Map()
+  for (const ids of groups.values()) {
+    if (ids.length < 2) continue
+    const edges = interaction.filter((edge) => ids.includes(edge.from.node) && ids.includes(edge.to.node))
+    if (edges.length === 0) continue
+    const rounds = Math.max(...edges.map((edge) => Number(edge.rounds) || 2))
+    const judge = edges.map((edge) => edge.judge).find((id) => id && ids.includes(id)) || ''
+    const config = { rounds, judge }
+    for (const id of ids) result.set(id, { members: ids, config })
+  }
+  return result
+}
+
 function nodeLabel(node) {
   if (node.name) return node.name
   if (node.type === 'agent' || node.type === 'team') return node.ref || node.type
@@ -1370,6 +1670,12 @@ function buildUserPrompt(nonce, inputs, extra) {
     parts.push(
       '## 成员报告\n' +
         extra.reports.map((r) => `### ${r.name}\n${wrapData(nonce, `report-${r.name}`, r.text)}`).join('\n\n'),
+    )
+  }
+  if (extra && extra.peers && extra.peers.length) {
+    parts.push(
+      '## 其他评审的上一轮意见\n' +
+        extra.peers.map((p) => `### ${p.name}\n${wrapData(nonce, `peer-${p.name}`, p.text)}`).join('\n\n'),
     )
   }
   if (extra && extra.round) {

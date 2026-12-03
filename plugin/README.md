@@ -11,8 +11,11 @@ conditional edges and per-element fan-out.
 - Agent — goal, systemPrompt, extra instructions, input/output ports, text/JSON output
   format, optional per-agent model override.
 - Team — agents combined with `sequential` / `parallel` / `supervisor` / `debate`, a lead,
-  rounds, and a synthesis mode.
+  rounds, and a synthesis mode. A saved workflow can also be exported as a team
+  (**另存为 Team**): that team runs the graph as a nested run with its own record.
 - Workflow — `input` / `agent` / `team` / `condition` / `output` nodes plus edges; autosaved.
+- Interaction edges (⇄) — link agent nodes into a council: each round every member sees the
+  others' previous answers, and an optional judge delivers the verdict.
 
 **Ports** — `text`, `json`, `number`, `list`, `image`, `file`, `dir`, `any`
 (agent and team *outputs* are `text` / `json` / `number` / `list` / `any`).

@@ -55,6 +55,16 @@ export function validateWorkflow(workflow, resolveAgent, resolveTeam, options = 
       errors.push(`边 ${edge.id}: 终点节点不存在 (${edge.to.node})`)
       continue
     }
+    if (edge.kind === 'interaction') {
+      // Interaction edges form a council, not a data path: they carry no ports
+      // and never create a dependency cycle.
+      const agentLike = (node) => node.type === 'agent' || node.type === 'team'
+      if (!agentLike(fromNode) || !agentLike(toNode)) {
+        errors.push(`交互边 ${edge.id}: 只能连接 agent 或 team 节点`)
+      }
+      if (edge.from.node === edge.to.node) errors.push(`交互边 ${edge.id}: 不允许自连`)
+      continue
+    }
     const fromPorts = ports.get(fromNode.id).outputs.map((p) => p.name)
     const toPorts = ports.get(toNode.id).inputs.map((p) => p.name)
     if (edge.from.port && fromPorts.length > 0 && !fromPorts.includes(edge.from.port)) {
@@ -88,6 +98,7 @@ export function topoOrder(workflow) {
     adjacency.set(node.id, [])
   }
   for (const edge of workflow.edges) {
+    if (edge.kind === 'interaction') continue
     if (!indegree.has(edge.from.node) || !indegree.has(edge.to.node)) continue
     if (edge.from.node === edge.to.node) continue
     adjacency.get(edge.from.node).push(edge.to.node)
@@ -113,6 +124,7 @@ export function wouldCycle(workflow, fromNodeId, toNodeId) {
   if (fromNodeId === toNodeId) return true
   const adjacency = new Map()
   for (const edge of workflow.edges) {
+    if (edge.kind === 'interaction') continue
     if (!adjacency.has(edge.from.node)) adjacency.set(edge.from.node, [])
     adjacency.get(edge.from.node).push(edge.to.node)
   }

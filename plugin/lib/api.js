@@ -108,6 +108,9 @@ export function registerApi(ctx, { ops }) {
       if (segments[2] === 'duplicate' && method === 'POST') {
         return { status: 200, body: ops.duplicateWorkflow(id) }
       }
+      if (segments[2] === 'team' && method === 'POST') {
+        return { status: 200, body: ops.teamFromWorkflow(id, body || {}) }
+      }
     }
 
     const kind = { agents: 'agent', teams: 'team', workflows: 'workflow' }[segments[0]]

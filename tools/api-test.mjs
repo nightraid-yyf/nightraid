@@ -587,6 +587,111 @@ async function main() {
   check('list output from a forked agent is an array', Array.isArray(agentForkNode.outputs && agentForkNode.outputs.text),
     typeof (agentForkNode.outputs && agentForkNode.outputs.text))
 
+  // ---- K. a workflow exported as a team runs as a nested run
+  const teamSource = await create('workflow', {
+    id: `test-team-src-${suffix}`,
+    name: `子流程 ${suffix}`,
+    nodes: [
+      { id: 'in1', type: 'input', name: '输入', position: { x: 0, y: 0 }, fields: [{ name: 'topic', type: 'text', required: true }] },
+      { id: 'out1', type: 'output', name: '结果', position: { x: 300, y: 0 }, fields: [{ name: 'text', type: 'text' }] },
+    ],
+    edges: [{ id: 'e1', from: { node: 'in1', port: 'topic' }, to: { node: 'out1', port: 'text' } }],
+  })
+  const exportedTeam = await call('POST', `/workflows/${encodeURIComponent(teamSource.id)}/team`, {})
+  created.teams.push(exportedTeam.id)
+  check('workflow exports as a team',
+    exportedTeam.workflowId === teamSource.id && (exportedTeam.inputs || []).some((port) => port.name === 'topic'),
+    exportedTeam.id)
+  check('exported team exposes the graph outputs',
+    (exportedTeam.outputs || []).some((port) => port.name === 'text'))
+
+  const teamUseFlow = await create('workflow', {
+    id: `test-team-use-${suffix}`,
+    name: `使用 team ${suffix}`,
+    nodes: [
+      { id: 'in1', type: 'input', name: '输入', position: { x: 0, y: 0 }, fields: [{ name: 'topic', type: 'text', required: true }] },
+      { id: 't1', type: 'team', name: '子流程', position: { x: 320, y: 0 }, ref: exportedTeam.id, overrides: { goal: '' } },
+      { id: 'out1', type: 'output', name: '结果', position: { x: 640, y: 0 }, fields: [{ name: 'text', type: 'text' }] },
+    ],
+    edges: [
+      { id: 'e1', from: { node: 'in1', port: 'topic' }, to: { node: 't1', port: 'topic' } },
+      { id: 'e2', from: { node: 't1', port: 'text' }, to: { node: 'out1', port: 'text' } },
+    ],
+  })
+  const teamRun = await call('POST', `/workflows/${encodeURIComponent(teamUseFlow.id)}/run`, { inputs: { topic: 'hello team' } })
+  let teamState = teamRun
+  for (let i = 0; i < 30 && teamState.status === 'running'; i += 1) {
+    await delay(250)
+    teamState = await call('GET', `/runs/${encodeURIComponent(teamRun.id)}`)
+  }
+  const teamNode = teamState.nodes.t1 || {}
+  check('team node runs its workflow as a sub-run', teamState.status === 'succeeded' && teamNode.status === 'done', teamState.status)
+  check('team output comes from the sub-workflow',
+    teamNode.outputs && teamNode.outputs.text === 'hello team',
+    JSON.stringify(teamNode.outputs))
+  check('team node records the sub-run id', Boolean(teamNode.subRunId), teamNode.subRunId)
+  if (teamNode.subRunId) {
+    const subRun = await call('GET', `/runs/${encodeURIComponent(teamNode.subRunId)}`)
+    check('sub-run is queryable and points at the graph',
+      subRun.workflowId === teamSource.id && subRun.parentRunId === teamRun.id)
+  }
+
+  // ---- L. interaction edges form a council with rounds and a verdict
+  const councilJudge = await create('agent', {
+    name: `主席-${suffix}`,
+    goal: '综合其他评审意见给出最终结论。',
+    systemPrompt: '你是评审团主席。给出明确结论与理由。',
+    inputs: [{ name: 'topic', type: 'text', required: true }],
+    outputs: [{ name: 'text', type: 'text' }],
+  })
+  const councilMember = await create('agent', {
+    name: `评审员-${suffix}`,
+    goal: '从风险角度评审议题并给出投票。',
+    systemPrompt: '你是评审员。给出你的投票与理由。',
+    inputs: [{ name: 'topic', type: 'text', required: true }],
+    outputs: [{ name: 'text', type: 'text' }],
+  })
+  const councilFlow = await create('workflow', {
+    id: `test-council-${suffix}`,
+    name: `评审团 ${suffix}`,
+    nodes: [
+      { id: 'in1', type: 'input', name: '主题', position: { x: 0, y: 0 }, fields: [{ name: 'topic', type: 'text', required: true }] },
+      { id: 'j1', type: 'agent', name: '主席', position: { x: 320, y: 0 }, ref: councilJudge.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } },
+      { id: 'm1', type: 'agent', name: '评审员', position: { x: 320, y: 220 }, ref: councilMember.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } },
+      { id: 'out1', type: 'output', name: '结论', position: { x: 660, y: 0 }, fields: [{ name: 'text', type: 'text' }] },
+    ],
+    edges: [
+      { id: 'e1', from: { node: 'in1', port: 'topic' }, to: { node: 'j1', port: 'topic' } },
+      { id: 'e2', from: { node: 'in1', port: 'topic' }, to: { node: 'm1', port: 'topic' } },
+      { id: 'e3', from: { node: 'j1', port: '' }, to: { node: 'm1', port: '' }, kind: 'interaction', rounds: 2, judge: 'j1' },
+      { id: 'e4', from: { node: 'j1', port: 'text' }, to: { node: 'out1', port: 'text' } },
+    ],
+  })
+  const councilRun = await call('POST', `/workflows/${encodeURIComponent(councilFlow.id)}/run`, {
+    inputs: { topic: '是否上线这个新功能' },
+  })
+  let councilState = councilRun
+  for (let i = 0; i < 120 && councilState.status === 'running'; i += 1) {
+    await delay(500)
+    councilState = await call('GET', `/runs/${encodeURIComponent(councilRun.id)}`)
+  }
+  const judgeState = councilState.nodes.j1 || {}
+  const memberState = councilState.nodes.m1 || {}
+  check('council run succeeds', councilState.status === 'succeeded', councilState.status)
+  check('council members each keep one session per round',
+    Array.isArray(memberState.sessions) && memberState.sessions.length === 2,
+    `${(memberState.sessions || []).length} sessions`)
+  check('the judge adds a verdict session',
+    Array.isArray(judgeState.sessions) && judgeState.sessions.length === 3,
+    `${(judgeState.sessions || []).length} sessions`)
+  check('council records its rounds and judge',
+    judgeState.council && judgeState.council.rounds === 2 && Boolean(judgeState.council.judge),
+    JSON.stringify(judgeState.council && { rounds: judgeState.council.rounds, judge: judgeState.council.judge }))
+  check('verdict reaches the output node',
+    councilState.nodes.out1 && councilState.nodes.out1.status === 'done'
+      && Boolean(councilState.outputs && councilState.outputs.text),
+    councilState.nodes.out1 && councilState.nodes.out1.status)
+
   const failed = results.filter((r) => !r.ok)
   console.log(`\n${results.length - failed.length}/${results.length} checks passed`)
   return failed.length === 0

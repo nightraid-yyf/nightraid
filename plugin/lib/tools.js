@@ -14,13 +14,15 @@ export function registerTools(ctx, { ops }) {
       'a team groups agents with a collaboration pattern (sequential/parallel/supervisor/debate); ' +
       'a workflow is a graph of input, agent, team, condition and output nodes connected by edges. ' +
       'Edges may carry a declarative condition (contains/equals/regex/json-path), so a branch only runs when its data matches. ' +
-      'Use action=list or get to inspect, create/update to save, run to execute a saved workflow, and status to read a run.',
+      'Use action=list or get to inspect, create/update to save, run to execute a saved workflow, and status to read a run. ' +
+      'action=export_team packages a workflow as a reusable team node. ' +
+      'Workflow edges may be data edges (with conditions) or interaction edges that gather agents into a voting council.',
     parameters: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
-          enum: ['state', 'list', 'get', 'create', 'update', 'delete', 'duplicate', 'validate', 'run', 'status', 'cancel', 'models'],
+          enum: ['state', 'list', 'get', 'create', 'update', 'delete', 'duplicate', 'validate', 'run', 'status', 'cancel', 'models', 'export_team'],
           description: 'Operation to perform.',
         },
         kind: {
@@ -62,6 +64,10 @@ export function registerTools(ctx, { ops }) {
           type: 'boolean',
           description: 'For action=delete: delete even when a team or workflow still references the definition.',
         },
+        name: {
+          type: 'string',
+          description: 'For action=export_team: display name of the created team.',
+        },
       },
       required: ['action'],
       additionalProperties: false,
@@ -93,6 +99,8 @@ export function registerTools(ctx, { ops }) {
         return ops.remove(requireKind(args), requireId(args), { force: Boolean(args.force) })
       case 'duplicate':
         return ops.duplicateWorkflow(requireId(args))
+      case 'export_team':
+        return ops.teamFromWorkflow(requireId(args), { name: typeof args.name === 'string' ? args.name : undefined })
       case 'validate':
         return ops.validate(requireId(args))
       case 'run': {

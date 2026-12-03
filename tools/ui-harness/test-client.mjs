@@ -226,6 +226,9 @@ check('workflow loaded from API', html.includes('示例流程'))
 check('canvas nodes rendered', html.includes('nr-node') && html.includes('侦察员'))
 check('edges rendered', (html.match(/nr-edge/g) || []).length >= 2)
 check('palette lists agent definition', html.includes('定义库'))
+check('workflow inspector offers team export', html.includes('另存为 Team'))
+check('palette offers the jury example', html.includes('生成评审团示例'))
+check('agent node exposes an interaction handle', Boolean(host.querySelector('[data-interaction-handle]')))
 
 const editButtons = Array.from(host.querySelectorAll('button')).filter((button) => button.textContent === '✎')
 if (editButtons.length > 0) {

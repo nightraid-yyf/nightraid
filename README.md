@@ -29,7 +29,9 @@ Nightriad 的长期目标是"给定攻击范围,自主完成侦察 → 探测 �
 - **Agent**:名称、goal、systemPrompt、补充要求、输入/输出端口、输出格式(文本/JSON)、
   可选模型覆盖(provider / model / reasoningEffort / temperature / maxTokens)。
 - **Team**:多个 agent 组合,支持顺序接力、并行分头、主管调度、多轮辩论;可指定 lead、轮数、汇总方式。
+  **也可以把一整张工作流「另存为 Team」**,作为一个可复用节点(执行时跑成嵌套子运行)。
 - **Workflow**:输入 / Agent / Team / 条件 / 输出五类节点 + 连线;自动保存。
+- **交互边(⇄)**:把多个 agent 连成评审团,按轮次互相看意见,可指定裁决者给出结论。
 
 **端口类型**
 

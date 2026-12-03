@@ -62,6 +62,11 @@ export function createOperations({ store, engine }) {
       for (const member of normalized.value.members) {
         if (!store.get('agents', member)) normalized.errors.push(`成员 agent 不存在: ${member}`)
       }
+      if (normalized.value.workflowId) {
+        if (!store.get('workflows', normalized.value.workflowId)) {
+          normalized.errors.push(`绑定的工作流不存在: ${normalized.value.workflowId}`)
+        }
+      }
     } else {
       normalized = normalizeWorkflow(input, previous)
       normalized.errors.push(...validateWorkflow(normalized.value, engine.resolveAgent, engine.resolveTeam, { strict: false }))
@@ -109,6 +114,64 @@ export function createOperations({ store, engine }) {
     return save('workflow', copy)
   }
 
+  /**
+   * Package a workflow as a team: the team keeps a reference to the graph and
+   * exposes that graph's input/output fields as its own ports.
+   */
+  function teamFromWorkflow(workflowId, options = {}) {
+    const workflow = get('workflow', workflowId)
+    const inputs = []
+    const outputs = []
+    const seenInput = new Set()
+    const seenOutput = new Set()
+    for (const node of workflow.nodes || []) {
+      if (node.type === 'input') {
+        for (const field of node.fields || []) {
+          if (seenInput.has(field.name)) continue
+          seenInput.add(field.name)
+          inputs.push({
+            name: field.name,
+            type: field.type || 'text',
+            required: Boolean(field.required),
+            description: node.name ? `来自输入节点「${node.name}」` : '',
+          })
+        }
+      } else if (node.type === 'output') {
+        for (const field of node.fields || []) {
+          if (seenOutput.has(field.name)) continue
+          seenOutput.add(field.name)
+          outputs.push({
+            name: field.name,
+            type: field.type || 'text',
+            description: node.name ? `来自输出节点「${node.name}」` : '',
+          })
+        }
+      }
+    }
+    if (outputs.length === 0) outputs.push({ name: 'text', type: 'text', description: '子工作流结果' })
+
+    const name = options.name || `${workflow.name} · Team`
+    const base = slugify(name, 'team')
+    let candidate = base
+    let counter = 2
+    while (store.get('teams', candidate)) candidate = `${base}-${counter++}`
+    const team = {
+      id: candidate,
+      name,
+      description: options.description || workflow.description || `由工作流「${workflow.name}」生成的 team`,
+      goal: workflow.description || workflow.name,
+      workflowId: workflow.id,
+      pattern: 'sequential',
+      members: [],
+      lead: '',
+      rounds: 1,
+      synthesis: 'lead',
+      inputs,
+      outputs,
+    }
+    return save('team', team, { mode: 'create' })
+  }
+
   function validate(workflowId) {
     const workflow = get('workflow', workflowId)
     const errors = validateWorkflow(workflow, engine.resolveAgent, engine.resolveTeam)
@@ -131,7 +194,7 @@ export function createOperations({ store, engine }) {
     return { providers, models, defaults: engine.defaultSelection() }
   }
 
-  return { state, list, get, save, remove, duplicateWorkflow, validate, run, runStatus, catalog, listRuns: engine.listRuns, cancel: engine.cancelRun, dataDir: store.root }
+  return { state, list, get, save, remove, duplicateWorkflow, teamFromWorkflow, validate, run, runStatus, catalog, listRuns: engine.listRuns, cancel: engine.cancelRun, dataDir: store.root }
 }
 
 function fail(message, status, errors) {
