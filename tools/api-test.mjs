@@ -64,8 +64,8 @@ async function main() {
     name: `条件路由测试 ${suffix}`,
     nodes: [
       { id: 'in1', type: 'input', name: '输入', position: { x: 0, y: 0 }, fields: [{ name: 'target', type: 'text', required: true }] },
-      { id: 'c1', type: 'condition', name: '是否高危', position: { x: 300, y: 0 }, test: { kind: 'contains', value: '高危' } },
-      { id: 'hi', type: 'output', name: '高危结果', position: { x: 620, y: -80 }, fields: [{ name: 'text', type: 'text' }] },
+      { id: 'c1', type: 'condition', name: '是否重点', position: { x: 300, y: 0 }, test: { kind: 'contains', value: '重点' } },
+      { id: 'hi', type: 'output', name: '重点结果', position: { x: 620, y: -80 }, fields: [{ name: 'text', type: 'text' }] },
       { id: 'lo', type: 'output', name: '低危结果', position: { x: 620, y: 90 }, fields: [{ name: 'text', type: 'text' }] },
     ],
     edges: [
@@ -75,7 +75,7 @@ async function main() {
     ],
   })
   const runA = await call('POST', `/workflows/${encodeURIComponent(condFlow.id)}/run`, {
-    inputs: { target: '目标 example.com 存在高危漏洞' },
+    inputs: { target: '主题 example.com 值得重点关注' },
   })
   let stateA = runA
   for (let i = 0; i < 40 && stateA.status === 'running'; i += 1) {
@@ -85,7 +85,7 @@ async function main() {
   check('condition run succeeded', stateA.status === 'succeeded', stateA.status)
   check('condition pass branch ran', stateA.nodes.hi && stateA.nodes.hi.status === 'done', stateA.nodes.hi && stateA.nodes.hi.status)
   check('condition fail branch skipped', stateA.nodes.lo && stateA.nodes.lo.status === 'skipped', stateA.nodes.lo && stateA.nodes.lo.status)
-  check('condition output carried data', String(stateA.outputs['高危结果'].text || '').includes('高危'))
+  check('condition output carried data', String(stateA.outputs['重点结果'].text || '').includes('重点'))
 
   // ---- B. team in parallel
   const agentA = await create('agent', {
@@ -174,8 +174,8 @@ async function main() {
     name: `控制边测试 ${suffix}`,
     nodes: [
       { id: 'in1', type: 'input', name: '输入', position: { x: 0, y: 0 }, fields: [{ name: 'target', type: 'text', required: true }] },
-      { id: 'c1', type: 'condition', name: '是否高危', position: { x: 300, y: 0 }, test: { kind: 'contains', value: '高危' } },
-      { id: 'hi', type: 'output', name: '高危分支', position: { x: 620, y: -80 }, fields: [{ name: 'text', type: 'text' }] },
+      { id: 'c1', type: 'condition', name: '是否重点', position: { x: 300, y: 0 }, test: { kind: 'contains', value: '重点' } },
+      { id: 'hi', type: 'output', name: '重点分支', position: { x: 620, y: -80 }, fields: [{ name: 'text', type: 'text' }] },
       { id: 'lo', type: 'output', name: '低危分支', position: { x: 620, y: 90 }, fields: [{ name: 'text', type: 'text' }] },
     ],
     edges: [
@@ -185,7 +185,7 @@ async function main() {
     ],
   })
   const runD = await call('POST', `/workflows/${encodeURIComponent(controlFlow.id)}/run`, {
-    inputs: { target: '这个目标存在高危问题' },
+    inputs: { target: '这个主题有重点问题' },
   })
   let stateD = runD
   for (let i = 0; i < 20 && stateD.status === 'running'; i += 1) {

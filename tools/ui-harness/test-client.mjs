@@ -39,10 +39,10 @@ global.confirm = () => true
 const state = {
   agents: [
     {
-      id: 'recon',
-      name: '侦察员',
-      goal: '产出攻击面清单',
-      systemPrompt: '你是侦察专家',
+      id: 'research',
+      name: '调研员',
+      goal: '产出要点清单',
+      systemPrompt: '你是调研专家',
       instructions: '',
       inputs: [{ name: 'target', type: 'text', required: true, description: '' }],
       outputs: [{ name: 'text', type: 'text', description: '' }],
@@ -55,11 +55,11 @@ const state = {
     {
       id: 'flow-1',
       name: '示例流程',
-      description: '输入 → 侦察 → 输出',
+      description: '输入 → 调研 → 输出',
       version: 1,
       nodes: [
         { id: 'n1', type: 'input', name: '范围', position: { x: 20, y: 40 }, fields: [{ name: 'target', type: 'text', required: true }, { name: 'shot', type: 'image', required: false }, { name: 'folder', type: 'dir', required: false }] },
-        { id: 'n2', type: 'agent', name: '侦察员', position: { x: 320, y: 40 }, ref: 'recon', overrides: { goal: '', systemPrompt: '', outputFormat: '' } },
+        { id: 'n2', type: 'agent', name: '调研员', position: { x: 320, y: 40 }, ref: 'research', overrides: { goal: '', systemPrompt: '', outputFormat: '' } },
         { id: 'n3', type: 'output', name: '报告', position: { x: 640, y: 40 }, fields: [{ name: 'text', type: 'text' }], targetDir: 'C:/tmp/out', naming: 'run' },
       ],
       edges: [
@@ -87,7 +87,7 @@ const state = {
         n2: {
           id: 'n2',
           type: 'agent',
-          name: '侦察员',
+          name: '调研员',
           status: 'done',
           outputs: { text: '发现 3 个子域', score: 42 },
           error: null,
@@ -96,11 +96,11 @@ const state = {
           usage: { inputTokens: 10, outputTokens: 20 },
           sessions: [
             {
-              label: '侦察员',
+              label: '调研员',
               role: 'agent',
               provider: 'bailian',
               model: 'deepseek-v4.1-flash-1017',
-              system: '你是一名侦察专家',
+              system: '你是一名调研专家',
               user: '<<<DATA run name="target">>>example.com<<<END>>>',
               assistant: '发现 3 个子域',
               reasoning: '',
@@ -224,7 +224,7 @@ await act(async () => {
 const html = host.innerHTML
 check('panel root rendered', html.includes('Nightraid 编排器'), html.slice(0, 120))
 check('workflow loaded from API', html.includes('示例流程'))
-check('canvas nodes rendered', html.includes('nr-node') && html.includes('侦察员'))
+check('canvas nodes rendered', html.includes('nr-node') && html.includes('调研员'))
 check('edges rendered', (html.match(/nr-edge/g) || []).length >= 2)
 check('palette lists agent definition', html.includes('定义库'))
 check('workflow inspector offers team export', html.includes('另存为 Team'))
@@ -268,7 +268,7 @@ if (badge) {
     await new Promise((resolve) => setTimeout(resolve, 30))
   })
   const transcript = host.innerHTML
-  check('session modal opens from the badge', transcript.includes('会话 · 侦察员'))
+  check('session modal opens from the badge', transcript.includes('会话 · 调研员'))
   check('transcript shows the model output', transcript.includes('模型输出') && transcript.includes('发现 3 个子域'))
   check('transcript shows the system prompt block', transcript.includes('系统提示词'))
   check('transcript shows the data envelope input', transcript.includes('输入(含数据信封)') && transcript.includes('DATA run'))
@@ -278,7 +278,7 @@ if (badge) {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
   })
-  check('session modal closes with Escape', !host.innerHTML.includes('会话 · 侦察员'))
+  check('session modal closes with Escape', !host.innerHTML.includes('会话 · 调研员'))
 }
 
 // ---- media: the run dialog offers a file picker for image fields

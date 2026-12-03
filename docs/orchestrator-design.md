@@ -43,13 +43,13 @@ ARTEX 的核心经验是:**把流程显式化,让执行可中断、可恢复、�
 
 ```jsonc
 {
-  "id": "recon",
-  "name": "侦察员",
-  "description": "对目标做被动信息收集",
-  "goal": "产出一份可执行的攻击面清单",       // 目标,进入系统提示词
+  "id": "research",
+  "name": "调研员",
+  "description": "围绕主题收集要点",
+  "goal": "产出一份可执行的要点清单",       // 目标,进入系统提示词
   "systemPrompt": "你是一名…(角色/约束/输出纪律)",
   "instructions": "…(可选的补充步骤)",
-  "inputs":  [{ "name": "target", "type": "text", "required": true, "description": "目标域名" }],
+  "inputs":  [{ "name": "topic", "type": "text", "required": true, "description": "调研主题" }],
   "outputs": [{ "name": "text", "type": "text" }],
   "outputFormat": "text",                       // text | json
   "model": { "provider": null, "model": null, "reasoningEffort": null, "temperature": null, "maxTokens": null },
@@ -64,12 +64,12 @@ ARTEX 的核心经验是:**把流程显式化,让执行可中断、可恢复、�
 
 ```jsonc
 {
-  "id": "pentest-cell",
-  "name": "渗透小组",
+  "id": "writing-cell",
+  "name": "写作小组",
   "goal": "…",
   "pattern": "sequential",     // sequential | parallel | supervisor | debate
-  "members": ["recon", "exploit", "reporter"],
-  "lead": "reporter",          // supervisor 的协调者;缺省取最后一名成员
+  "members": ["research", "draft", "review"],
+  "lead": "review",            // supervisor 的协调者;缺省取最后一名成员
   "rounds": 1,                 // debate 轮数
   "synthesis": "lead",         // lead | concat | merge-json
   "inputs": [...], "outputs": [...]
@@ -89,19 +89,19 @@ ARTEX 的核心经验是:**把流程显式化,让执行可中断、可恢复、�
 
 ```jsonc
 {
-  "id": "web-recon-flow",
-  "name": "Web 侦察流程",
+  "id": "research-flow",
+  "name": "调研写作流程",
   "version": 1,
   "nodes": [
-    { "id": "n1", "type": "input",  "name": "范围", "fields": [{ "name": "target", "type": "text", "required": true }], "position": { "x": 40, "y": 120 } },
-    { "id": "n2", "type": "agent",  "ref": "recon",  "position": { "x": 360, "y": 120 }, "overrides": { "goal": "只做被动收集" } },
-    { "id": "n3", "type": "team",   "ref": "pentest-cell", "position": { "x": 680, "y": 120 } },
-    { "id": "n4", "type": "condition", "name": "有高危?", "test": { "kind": "contains", "value": "高危" }, "position": { "x": 1000, "y": 120 } },
+    { "id": "n1", "type": "input",  "name": "主题", "fields": [{ "name": "topic", "type": "text", "required": true }], "position": { "x": 40, "y": 120 } },
+    { "id": "n2", "type": "agent",  "ref": "research",  "position": { "x": 360, "y": 120 }, "overrides": { "goal": "只做要点梳理" } },
+    { "id": "n3", "type": "team",   "ref": "writing-cell", "position": { "x": 680, "y": 120 } },
+    { "id": "n4", "type": "condition", "name": "有重点?", "test": { "kind": "contains", "value": "重点" }, "position": { "x": 1000, "y": 120 } },
     { "id": "n5", "type": "output", "name": "报告", "fields": [{ "name": "report", "type": "text" }], "position": { "x": 1320, "y": 120 } }
   ],
   "edges": [
-    { "id": "e1", "from": { "node": "n1", "port": "target" }, "to": { "node": "n2", "port": "target" }, "condition": null },
-    { "id": "e2", "from": { "node": "n2", "port": "text" },   "to": { "node": "n3", "port": "target" } }
+    { "id": "e1", "from": { "node": "n1", "port": "topic" }, "to": { "node": "n2", "port": "topic" }, "condition": null },
+    { "id": "e2", "from": { "node": "n2", "port": "text" },   "to": { "node": "n3", "port": "topic" } }
   ]
 }
 ```
@@ -112,10 +112,10 @@ ARTEX 的核心经验是:**把流程显式化,让执行可中断、可恢复、�
 
 ```jsonc
 { "kind": "always" }
-{ "kind": "contains", "value": "高危" }
+{ "kind": "contains", "value": "重点" }
 { "kind": "not-contains", "value": "无" }
 { "kind": "equals", "value": "yes", "ignoreCase": true }
-{ "kind": "regex", "value": "^CVE-\\d{4}-\\d+" }
+{ "kind": "regex", "value": "^[A-Z]{2,}-\\d+$" }
 { "kind": "json-path", "path": "severity", "op": "gte", "value": 3 }
 ```
 
@@ -155,7 +155,7 @@ ComfyUI 的可用性来自三件事:**无限画布 + 端口语义 + 检查器**�
 ┌ 顶栏: 工作流选择器 | 新建 | 保存 | 运行 | 运行状态 ────────────────────────┐
 │ 节点库  │                       画布                                     │ 检查器 │
 │ Agent   │   ┌─────────┐    ┌──────────┐        ┌─────────┐               │ 名称   │
-│ Team    │   │ 范围     │───▶│ 侦察员    │───────▶│ 报告     │               │ 目标   │
+│ Team    │   │ 主题     │───▶│ 调研员    │───────▶│ 报告     │               │ 目标   │
 │ Input   │   └─────────┘    └──────────┘        └─────────┘               │ 提示词 │
 │ Output  │        拖拽平移 / 滚轮缩放 / 端口拖线到端口                      │ 端口   │
 │ ┄┄┄┄┄   │        框选、Delete 删除、右键菜单                              │ 模型   │

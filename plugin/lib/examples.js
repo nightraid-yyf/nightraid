@@ -121,7 +121,7 @@ const EXAMPLES = [
   {
     id: 'condition',
     name: '条件分支:文本 + 数值',
-    description: '文本「包含 高危」走验证,数值 ≥ 80 走通过、< 80 走复核。',
+    description: '文本「包含 重点」走提示,数值 ≥ 80 走通过、< 80 走复核。',
     features: ['条件', '数值', '多分支'],
     async build(ops) {
       const scorer = await ensureAgent(ops, '评分员', {
@@ -145,8 +145,8 @@ const EXAMPLES = [
       const pass = { id: uid('output'), type: 'output', name: '通过', position: { x: 980, y: 120 }, fields: [PORT('text')], targetDir: '', naming: 'run' }
       const review = { id: uid('output'), type: 'output', name: '复核', position: { x: 980, y: 320 }, fields: [PORT('text')], targetDir: '', naming: 'run' }
       const direct = { id: uid('output'), type: 'output', name: '数值达标(边条件)', position: { x: 980, y: 0 }, fields: [PORT('text')], targetDir: '', naming: 'run' }
-      const textCheck = { id: uid('condition'), type: 'condition', name: '含高危关键词', position: { x: 660, y: 520 }, test: { kind: 'contains', value: '高危' } }
-      const alert = { id: uid('output'), type: 'output', name: '高危提醒', position: { x: 980, y: 520 }, fields: [PORT('text')], targetDir: '', naming: 'run' }
+      const textCheck = { id: uid('condition'), type: 'condition', name: '含重点关键词', position: { x: 660, y: 520 }, test: { kind: 'contains', value: '重点' } }
+      const alert = { id: uid('output'), type: 'output', name: '重点提醒', position: { x: 980, y: 520 }, fields: [PORT('text')], targetDir: '', naming: 'run' }
       return ensureWorkflow(ops, {
         name: '示例:条件分支',
         description: '数值条件与文本条件各一条分支',
@@ -293,33 +293,33 @@ const EXAMPLES = [
   },
   {
     id: 'message',
-    name: '消息转交:侦察 → 处置',
-    description: '侦察员用 <nightraid:send> 把线索直接交给处置员;处置员等它完成再执行。',
+    name: '消息转交:调研 → 撰写',
+    description: '调研员用 <nightraid:send> 把要点直接交给撰写员;撰写员等它完成再执行。',
     features: ['消息边', '显式转交'],
     async build(ops) {
-      const scout = await ensureAgent(ops, '侦察员', {
-        name: '侦察员',
-        goal: '判断目标是否存在高危入口,并把结论转交给处置员。',
-        systemPrompt: '你是侦察员。若发现高危入口,用 <nightraid:send to="处置员">线索</nightraid:send> 交给处置员,然后输出一句话结论。',
+      const scout = await ensureAgent(ops, '调研员', {
+        name: '调研员',
+        goal: '梳理给定主题,并把要点转交给撰写员。',
+        systemPrompt: '你是调研员。若发现值得强调的要点,用 <nightraid:send to="撰写员">要点</nightraid:send> 交给撰写员,然后输出一句话结论。',
         inputs: [PORT('target')],
         outputs: [PORT('text')],
         outputFormat: 'text',
       })
-      const responder = await ensureAgent(ops, '处置员', {
-        name: '处置员',
-        goal: '根据收到的线索给出处置步骤。',
-        systemPrompt: '你是处置员,只依据收到的消息行动。',
+      const responder = await ensureAgent(ops, '撰写员', {
+        name: '撰写员',
+        goal: '根据收到的要点写成简短说明。',
+        systemPrompt: '你是撰写员,只依据收到的消息行动。',
         inputs: [PORT('target')],
         outputs: [PORT('text')],
         outputFormat: 'text',
       })
-      const input = { id: uid('input'), type: 'input', name: '目标', position: { x: 40, y: 200 }, fields: [PORT('target', 'text', { required: true })] }
-      const scoutNode = { id: uid('agent'), type: 'agent', name: '侦察员', position: { x: 340, y: 120 }, ref: scout.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } }
-      const responderNode = { id: uid('agent'), type: 'agent', name: '处置员', position: { x: 700, y: 320 }, ref: responder.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } }
+      const input = { id: uid('input'), type: 'input', name: '主题', position: { x: 40, y: 200 }, fields: [PORT('target', 'text', { required: true })] }
+      const scoutNode = { id: uid('agent'), type: 'agent', name: '调研员', position: { x: 340, y: 120 }, ref: scout.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } }
+      const responderNode = { id: uid('agent'), type: 'agent', name: '撰写员', position: { x: 700, y: 320 }, ref: responder.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } }
       const output = { id: uid('output'), type: 'output', name: '处置建议', position: { x: 1040, y: 320 }, fields: [PORT('text')], targetDir: '', naming: 'run' }
       return ensureWorkflow(ops, {
         name: '示例:消息转交',
-        description: '目标 → 侦察员 ⇢(消息) 处置员 → 处置建议',
+        description: '主题 → 调研员 ⇢(消息) 撰写员 → 说明',
         nodes: [input, scoutNode, responderNode, output],
         edges: [
           { id: uid('edge'), from: { node: input.id, port: 'target' }, to: { node: scoutNode.id, port: 'target' }, kind: 'data' },

@@ -393,15 +393,27 @@ window.__ModuleLoader__.load({
       .nr-edge.interaction.sel{stroke-width:2.6}
 
       .nr-run-control{display:inline-flex;align-items:center;gap:4px;min-width:0}
-      .nr-run-select{height:24px;max-width:150px;border-radius:var(--dsw-radius-sm);border:.5px solid var(--dsw-alias-border-l2);
-        background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-size:11px;padding:0 4px;outline:none}
-      .nr-run-input{height:24px;width:150px;border-radius:var(--dsw-radius-sm);border:.5px solid var(--dsw-alias-border-l2);
-        background:transparent;color:var(--dsw-alias-label-primary);font-size:11px;padding:0 6px;outline:none}
+      .nr-run-trigger{position:relative;display:inline-flex;align-items:center}
+      .nr-run-triggerIcon{position:absolute;left:8px;top:50%;transform:translateY(-50%);
+        display:inline-flex;color:var(--dsw-alias-label-secondary);pointer-events:none}
+      .nr-run-triggerIcon svg{width:14px;height:14px;display:block}
+      .nr-run-select{appearance:none;-webkit-appearance:none;border:none;outline:none;background:0 0;
+        height:28px;border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-secondary);cursor:pointer;
+        font-size:13px;font-weight:500;line-height:20px;padding:0 18px 0 26px;max-width:220px;min-width:0;
+        text-overflow:ellipsis}
+      .nr-run-select:hover{background:var(--dsw-alias-interactive-bg-hover)}
+      .nr-run-select:focus-visible{box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
+      .nr-run-caret{position:absolute;right:4px;top:50%;transform:translateY(-50%);pointer-events:none;
+        color:var(--dsw-alias-label-secondary);font-size:9px;line-height:1}
+      .nr-run-input{height:28px;width:200px;border-radius:var(--dsw-radius-sm);border:.5px solid var(--dsw-alias-border-l2);
+        background:transparent;color:var(--dsw-alias-label-primary);font-size:13px;padding:0 8px;outline:none}
+      .nr-run-input::placeholder{color:var(--dsw-alias-label-tertiary)}
       .nr-run-input:focus{border-color:var(--dsw-alias-brand-primary)}
-      .nr-run-go{height:24px;border-radius:var(--dsw-radius-sm);border:.5px solid var(--dsw-alias-border-inverted);
-        background:transparent;color:var(--dsw-alias-label-primary);font-size:11px;padding:0 8px;cursor:pointer}
-      .nr-run-go[disabled]{opacity:.5;cursor:default}
-      .nr-run-note{font-size:10px;color:var(--dsw-alias-label-tertiary);max-width:90px;overflow:hidden;
+      .nr-run-go{height:28px;border-radius:var(--dsw-radius-sm);border:none;background:0 0;cursor:pointer;
+        color:var(--dsw-alias-label-primary);font-size:13px;font-weight:500;padding:0 8px}
+      .nr-run-go:hover:not([disabled]){background:var(--dsw-alias-interactive-bg-hover)}
+      .nr-run-go[disabled]{color:var(--dsw-alias-label-dimmed);cursor:default}
+      .nr-run-note{font-size:11px;color:var(--dsw-alias-label-tertiary);max-width:96px;overflow:hidden;
         text-overflow:ellipsis;white-space:nowrap}
       .nr-message-handle{position:absolute;right:92px;top:8px;height:18px;min-width:20px;padding:0 4px;border-radius:9px;
         font-size:10px;display:inline-flex;align-items:center;justify-content:center;cursor:alias;
@@ -2808,14 +2820,21 @@ window.__ModuleLoader__.load({
         }
       }
       return h('div', { className: 'nr-run-control' },
-        h('select', {
-          className: 'nr-run-select',
-          value: choice || '',
-          title: '选择要运行的工作流(默认为关)',
-          onChange: (event) => setChoice(event.target.value),
-        },
-        h('option', { value: '' }, '编排器:关'),
-        workflows.map((workflow) => h('option', { key: workflow.id, value: workflow.id }, workflow.name))),
+        h('span', { className: 'nr-run-trigger' },
+          h('span', { className: 'nr-run-triggerIcon' },
+            h('svg', { viewBox: '0 0 14 14', fill: 'none', 'aria-hidden': 'true' },
+              h('rect', { x: 1, y: 1, width: 5, height: 5, rx: 1.5, stroke: 'currentColor' }),
+              h('rect', { x: 8, y: 8, width: 5, height: 5, rx: 1.5, stroke: 'currentColor' }),
+              h('path', { d: 'M6 3.5h3.5V8', stroke: 'currentColor', strokeLinecap: 'round' }))),
+          h('select', {
+            className: 'nr-run-select',
+            value: choice || '',
+            title: '选择要运行的工作流(默认为关)',
+            onChange: (event) => setChoice(event.target.value),
+          },
+          h('option', { value: '' }, '编排器:关'),
+          workflows.map((workflow) => h('option', { key: workflow.id, value: workflow.id }, workflow.name))),
+          h('span', { className: 'nr-run-caret' }, '▾')),
         current
           ? h(React.Fragment, null,
             h('input', {

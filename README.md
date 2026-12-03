@@ -1,24 +1,24 @@
 # Nightraid
 
-本仓库包含两部分:
+本仓库是 **Nightraid** —— 一个参考 [ComfyUI](https://github.com/comfyanonymous/ComfyUI) 的画布交互
+与 [ARTEX](https://github.com/BaaRai/ARTEX) 的编排思想,为 DeepSeek Harness 构建的 **图式 Agent 编排器**。
 
-1. **`plugin/` — Nightraid 编排器**:一个已完成、可安装的 DSH 插件,在 ComfyUI 风格的画布上
-   定义并运行 agent / team / workflow 图。这是目前唯一可用的代码。
-2. **设计资料** — 面向漏洞挖掘的 Nightraid 工具本身仍在设计阶段(见 `docs/`)。
+- **`plugin/`** — 可安装的 DSH 插件:在 ComfyUI 风格的画布上把 agent / team / workflow 定义成节点,
+  用连线规划它们怎么协作,然后直接运行。
+- **`docs/`** — 设计与取舍记录(架构、Artex 借鉴点、DSH 插件笔记)。
 
-> 名称由来:night raid(夜间突袭)+ triad(三位一体:planner / worker / evidence)。
+> 名称由来:night raid(夜间突袭)+ triad(三位一体:plan / work / verify)。
 
-## 先澄清一件事
+## 插件的目的
 
-Nightraid 的长期目标是"给定攻击范围,自主完成侦察 → 探测 → 验证"的漏洞挖掘工具,并参考
-[ARTEX](https://github.com/BaaRai/ARTEX) 的双图架构与证据门槛。
+把一个复杂任务**拆成一张图**:每个节点只做一件明确的事,节点之间用数据连线、评审团、消息转交
+组合起来。插件本身**不含任何业务领域逻辑**,也不内置固定的领域工具、写死的流水线或"一键完成"的黑盒——
+编排方式完全由你在画布上决定。
 
-**但现在这个插件不是漏洞挖掘引擎**,它是一个通用的图式 Agent 编排器:
+参考的两个项目:
 
-- 节点是"带提示词的模型调用",不内置扫描器、不做 POC 验证;
-- "双图 / 证据优先"目前只体现在**运行记录**里(每个节点的输入、输出、会话、用量、错误都可回看),
-  资产图尚未实现;
-- 想拿它做安全任务,是由你自己在图上编排侦察/分析/复核节点,而不是打开就自动挖洞。
+- **ComfyUI**:节点 + 端口 + 连线的可视化编程,拖动即改流程,所见即所得;
+- **ARTEX**:把"资产(谁能做)"与"过程(怎么推进)"分开的编排思路,以及可回看的证据链。
 
 设计推演见 [docs/design.md](docs/design.md) 与 [docs/lessons-from-artex.md](docs/lessons-from-artex.md)。
 
