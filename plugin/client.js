@@ -1711,7 +1711,7 @@ window.__ModuleLoader__.load({
             : node.type === 'condition' ? describeCondition(node.test)
               : node.targetDir ? `→ ${node.targetDir}` : `${(node.fields || []).length} 个字段`
       const statusText = runState && runState.status && runState.status !== 'pending'
-        ? `${statusLabel(runState.status)}${runState.batch ? ` · 拆分 ${runState.batch.done}/${runState.batch.count}` : ''}${runState.error ? ' · ' + runState.error.slice(0, 36) : ''}`
+        ? `${statusLabel(runState.status)}${runState.batch ? ` · 拆分 ${runState.batch.done}/${runState.batch.count}` : ''}${runState.error ? ' · ' + runState.error.slice(0, 36) : ''}${!runState.batch && outputPreview(runState.outputs, 28) ? ' · ' + outputPreview(runState.outputs, 28) : ''}`
         : subtitle
       return h(
         'div',
@@ -1845,7 +1845,12 @@ window.__ModuleLoader__.load({
           ? h('div', null,
             h('div', { className: 'nr-sec', style: { marginTop: 10 } }, '最近一次运行'),
             h('div', { className: 'nr-mini' }, `${run.workflowName} · ${statusLabel(run.status)} · ${fmtTime(run.startedAt)}`),
-            run.outputs && run.outputs.text ? h('div', { className: 'nr-scroll', style: { marginTop: 6 } }, h('div', { className: 'nr-mono' }, String(run.outputs.text).slice(0, 4000))) : null)
+            run.outputs && Object.keys(run.outputs).length > 0
+              ? h('div', { className: 'nr-scroll', style: { marginTop: 6 } },
+                h('div', { className: 'nr-mono' }, typeof run.outputs.text === 'string'
+                  ? String(run.outputs.text).slice(0, 4000)
+                  : JSON.stringify(run.outputs, null, 2).slice(0, 4000)))
+              : null)
           : null,
         h('div', { className: 'nr-hr' }),
         h('div', { className: 'nr-sec' }, '数据目录'),
@@ -1964,16 +1969,20 @@ window.__ModuleLoader__.load({
                       h('span', { className: 'nr-item-name', title: message.content }, `→ ${message.toLabel || message.to}`)))))
               : null,
             runState.error ? h('div', { className: 'nr-banner', style: { marginTop: 6 } }, runState.error) : null,
-            runState.outputs && runState.outputs.text && !runState.batch
-              ? h('div', { className: 'nr-scroll', style: { marginTop: 6 } }, h('div', { className: 'nr-mono' }, String(runState.outputs.text).slice(0, 4000)))
-              : null,
-            runState.outputs
-              ? Object.entries(runState.outputs).map(([name, value]) =>
-                value && typeof value === 'object' && (value.kind === 'image' || value.kind === 'file' || value.kind === 'dir')
-                  ? h('div', { key: name, style: { marginTop: 6 } },
-                    h('div', { className: 'nr-mini' }, `输出 ${name}`),
-                    h(MediaValue, { value }))
-                  : null)
+            runState.outputs && !runState.batch && Object.keys(runState.outputs).length > 0
+              ? h('div', { className: 'nr-scroll', style: { marginTop: 6 } },
+                Object.entries(runState.outputs).map(([name, value]) => {
+                  if (value === undefined || value === null || value === '') return null
+                  if (value && typeof value === 'object' && (value.kind === 'image' || value.kind === 'file' || value.kind === 'dir')) {
+                    return h('div', { key: name, style: { marginBottom: 6 } },
+                      h('div', { className: 'nr-mini' }, `输出 ${name}`),
+                      h(MediaValue, { value }))
+                  }
+                  const single = Object.keys(runState.outputs).length === 1
+                  const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2)
+                  return h('div', { key: name, className: 'nr-mono', style: { marginBottom: 4 }, title: typeof value === 'string' ? '' : name },
+                    single ? String(text).slice(0, 4000) : `${name}: ${String(text).slice(0, 4000)}`)
+                }))
               : null,
             runState.files && runState.files.length > 0
               ? h('div', { style: { marginTop: 6 } },
@@ -2177,7 +2186,7 @@ window.__ModuleLoader__.load({
                     h('td', null, statusLabel(node.status)),
                     h('td', null, node.endedAt ? `${((node.endedAt - node.startedAt) / 1000).toFixed(1)}s` : ''),
                     h('td', { title: node.error || (node.outputs && node.outputs.text) || '' },
-                      String((node.outputs && node.outputs.text) || node.error || '').slice(0, 60)),
+                      String(outputPreview(node.outputs, 60) || node.error || '')),
                     h('td', null,
                       node.sessions && node.sessions.length > 0
                         ? h(Btn, { variant: 'ghost', title: '查看这个节点的会话', onClick: () => props.onOpenSession(node) }, '会话')
@@ -2320,6 +2329,17 @@ window.__ModuleLoader__.load({
       if (value < 1024) return `${value} B`
       if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`
       return `${(value / 1024 / 1024).toFixed(1)} MB`
+    }
+
+    function outputPreview(outputs, limit = 40) {
+      if (!outputs) return ''
+      for (const value of Object.values(outputs)) {
+        if (value === undefined || value === null || value === '') continue
+        if (typeof value === 'object') continue
+        const preview = String(value).replace(/\s+/g, ' ').trim()
+        if (preview) return preview.length > limit ? preview.slice(0, limit) + '…' : preview
+      }
+      return ''
     }
 
     function baseName(target) {

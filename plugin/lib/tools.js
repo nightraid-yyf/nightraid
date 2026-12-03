@@ -162,6 +162,21 @@ function requireId(args) {
 }
 
 /** Compact run view: node statuses, outputs, and the tail of the log. */
+/** Small, media-aware view of one node's outputs for the tool result. */
+function compactOutputs(outputs) {
+  if (!outputs) return {}
+  const compact = {}
+  for (const [key, value] of Object.entries(outputs)) {
+    if (value === undefined || value === null || value === '') continue
+    if (value && typeof value === 'object') {
+      compact[key] = value.kind ? `[${value.kind}] ${value.name || value.path || ''}`.trim() : value
+    } else {
+      compact[key] = typeof value === 'string' ? value.slice(0, 1200) : value
+    }
+  }
+  return Object.keys(compact).length ? { outputs: compact } : {}
+}
+
 function summarizeRun(run) {
   if (!run) return { error: '运行记录不存在' }
   const nodes = {}
@@ -171,7 +186,7 @@ function summarizeRun(run) {
       type: node.type,
       status: node.status,
       ...(node.error ? { error: node.error } : {}),
-      ...(node.outputs && node.outputs.text ? { text: String(node.outputs.text).slice(0, 1200) } : {}),
+      ...compactOutputs(node.outputs),
     }
   }
   return {

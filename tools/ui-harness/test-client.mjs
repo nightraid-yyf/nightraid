@@ -89,7 +89,7 @@ const state = {
           type: 'agent',
           name: '侦察员',
           status: 'done',
-          outputs: { text: '发现 3 个子域' },
+          outputs: { text: '发现 3 个子域', score: 42 },
           error: null,
           startedAt: Date.now() - 3900,
           endedAt: Date.now() - 2000,
@@ -345,6 +345,19 @@ if (outputNode) {
   check('output node inspector offers a naming mode', false, 'output node not found')
 }
 
+// ---- numeric outputs are visible in the inspector
+const agentNode = host.querySelector('[data-node-id="n2"]')
+if (agentNode) {
+  await act(async () => {
+    agentNode.dispatchEvent(new dom.window.MouseEvent('pointerdown', { bubbles: true, button: 0 }))
+  })
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 30))
+  })
+  check('numeric output is shown in the inspector', host.innerHTML.includes('score: 42'))
+} else {
+  check('numeric output is shown in the inspector', false, 'agent node not found')
+}
 // ---- edges expose the per-element fork switch
 const edgeEl = host.querySelector('[data-edge-id]')
 if (edgeEl) {
