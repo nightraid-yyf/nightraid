@@ -4,7 +4,7 @@
  * messages reach the canvas, the HTTP API, and an agent tool.
  */
 
-export const PORT_TYPES = ['text', 'json', 'image', 'file', 'any']
+export const PORT_TYPES = ['text', 'json', 'image', 'file', 'dir', 'any']
 /** A text model produces text; media only flows in from inputs and uploads. */
 export const OUTPUT_PORT_TYPES = ['text', 'json', 'any']
 export const NODE_TYPES = ['input', 'agent', 'team', 'condition', 'output']

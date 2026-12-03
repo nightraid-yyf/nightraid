@@ -1,13 +1,16 @@
 /**
  * End-to-end API test for the orchestrator's host half.
- * Creates temporary definitions, runs two graphs, asserts graph semantics,
+ * Creates temporary definitions, runs several graphs, asserts graph semantics,
  * then deletes everything it created.
  *
  * Usage: node api-test.mjs [baseUrl]
  */
-const BASE = (process.argv[2] || 'http://127.0.0.1:60652') + '/nightriad/api'
+import fs from 'node:fs'
+import path from 'node:path'
 
+const BASE = (process.argv[2] || 'http://127.0.0.1:60652') + '/nightriad/api'
 const created = { agents: [], teams: [], workflows: [] }
+const cleanupPaths = []
 const results = []
 function check(name, ok, detail = '') {
   results.push({ name, ok })
@@ -41,6 +44,13 @@ async function cleanup() {
       } catch {
         // best effort
       }
+    }
+  }
+  for (const target of cleanupPaths) {
+    try {
+      fs.rmSync(target, { recursive: true, force: true })
+    } catch {
+      // best effort
     }
   }
 }
@@ -257,6 +267,82 @@ async function main() {
   check('image input on a text model degrades instead of failing', visionState.status === 'succeeded', visionState.status)
   const visionSession = (visionState.nodes.a1 && visionState.nodes.a1.sessions && visionState.nodes.a1.sessions[0]) || null
   check('transcript describes the attachment', Boolean(visionSession && String(visionSession.user).includes('附件')), visionSession ? 'ok' : 'missing')
+
+  // ---- G. directory input: listing, pass-through, and inlined text
+  const dirPath = path.join(process.cwd(), `.nightriad-dir-test-${suffix}`)
+  fs.mkdirSync(dirPath, { recursive: true })
+  fs.writeFileSync(path.join(dirPath, 'hello.py'), 'print("hello from directory")\n', 'utf8')
+  fs.writeFileSync(path.join(dirPath, 'notes.md'), '# notes\n\ndir port works\n', 'utf8')
+  fs.writeFileSync(path.join(dirPath, 'blob.bin'), Buffer.from([0, 1, 2, 3, 4]))
+  cleanupPaths.push(dirPath)
+
+  const listing = await call('GET', `/listing?path=${encodeURIComponent(dirPath)}`)
+  check('listing confirms a readable directory', listing.ok === true && listing.count >= 3, `${listing.count} entries`)
+  const missingListing = await call('GET', `/listing?path=${encodeURIComponent(path.join(dirPath, 'nope'))}`)
+  check('listing reports a missing path', missingListing.ok === false, missingListing.error)
+
+  const dirFlow = await create('workflow', {
+    id: `test-dir-${suffix}`,
+    name: `目录直通 ${suffix}`,
+    nodes: [
+      { id: 'in1', type: 'input', name: '输入', position: { x: 0, y: 0 }, fields: [{ name: 'folder', type: 'dir', required: true }] },
+      { id: 'out1', type: 'output', name: '结果', position: { x: 320, y: 0 }, fields: [{ name: 'folder', type: 'dir' }] },
+    ],
+    edges: [{ id: 'e1', from: { node: 'in1', port: 'folder' }, to: { node: 'out1', port: 'folder' } }],
+  })
+  const dirRun = await call('POST', `/workflows/${encodeURIComponent(dirFlow.id)}/run`, {
+    inputs: { folder: { kind: 'dir', path: dirPath, name: path.basename(dirPath), mediaType: 'inode/directory', bytes: 0 } },
+  })
+  let dirState = dirRun
+  for (let i = 0; i < 20 && dirState.status === 'running'; i += 1) {
+    await delay(250)
+    dirState = await call('GET', `/runs/${encodeURIComponent(dirRun.id)}`)
+  }
+  const passedDir = dirState.nodes.out1 && dirState.nodes.out1.outputs ? dirState.nodes.out1.outputs.folder : null
+  check('directory value flows through the graph', Boolean(passedDir && passedDir.kind === 'dir' && passedDir.path === dirPath))
+
+  const readerAgent = await create('agent', {
+    name: `目录读者-${suffix}`,
+    goal: '阅读给定目录的文件清单,用一句话概括目录里有哪些文件。',
+    systemPrompt: '你是简洁的代码助手。',
+    inputs: [{ name: 'folder', type: 'dir', required: true }],
+    outputs: [{ name: 'text', type: 'text' }],
+  })
+  const readerFlow = await create('workflow', {
+    id: `test-dir-agent-${suffix}`,
+    name: `目录阅读 ${suffix}`,
+    nodes: [
+      { id: 'in1', type: 'input', name: '输入', position: { x: 0, y: 0 }, fields: [{ name: 'folder', type: 'dir', required: true }] },
+      { id: 'a1', type: 'agent', name: '目录读者', position: { x: 320, y: 0 }, ref: readerAgent.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } },
+    ],
+    edges: [{ id: 'e1', from: { node: 'in1', port: 'folder' }, to: { node: 'a1', port: 'folder' } }],
+  })
+  const readerRun = await call('POST', `/workflows/${encodeURIComponent(readerFlow.id)}/run`, {
+    inputs: { folder: { kind: 'dir', path: dirPath, name: path.basename(dirPath), mediaType: 'inode/directory', bytes: 0 } },
+  })
+  let readerState = readerRun
+  for (let i = 0; i < 60 && readerState.status === 'running'; i += 1) {
+    await delay(400)
+    readerState = await call('GET', `/runs/${encodeURIComponent(readerRun.id)}`)
+  }
+  check('agent can read a directory input', readerState.status === 'succeeded', readerState.status)
+  const readerSession = (readerState.nodes.a1 && readerState.nodes.a1.sessions && readerState.nodes.a1.sessions[0]) || null
+  check('directory manifest and text files reach the prompt',
+    Boolean(readerSession && String(readerSession.user).includes('hello.py') && String(readerSession.user).includes('hello from directory')),
+    readerSession ? 'ok' : 'missing')
+
+  // A wrong path fails the input node with a readable reason.
+  const badRun = await call('POST', `/workflows/${encodeURIComponent(dirFlow.id)}/run`, {
+    inputs: { folder: { kind: 'dir', path: path.join(dirPath, 'does-not-exist'), name: 'x' } },
+  })
+  let badState = badRun
+  for (let i = 0; i < 10 && badState.status === 'running'; i += 1) {
+    await delay(200)
+    badState = await call('GET', `/runs/${encodeURIComponent(badRun.id)}`)
+  }
+  check('missing directory fails the input node clearly',
+    badState.status === 'failed' && String(badState.nodes.in1.error || '').includes('不存在'),
+    badState.nodes.in1 && badState.nodes.in1.error)
 
   const failed = results.filter((r) => !r.ok)
   console.log(`\n${results.length - failed.length}/${results.length} checks passed`)

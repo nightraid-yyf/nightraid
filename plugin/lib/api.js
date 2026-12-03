@@ -82,6 +82,9 @@ export function registerApi(ctx, { ops }) {
     if (segments[0] === 'uploads' && method === 'POST') {
       return { status: 200, body: await saveUpload(ops, body || {}) }
     }
+    if (segments[0] === 'listing' && method === 'GET') {
+      return { status: 200, body: await inspectDirectory(search.get('path') || '') }
+    }
     if (segments[0] === 'runs') {
       if (segments.length === 1 && method === 'GET') {
         return { status: 200, body: { runs: ops.listRuns(30) } }
@@ -144,6 +147,35 @@ function isSameOriginRequest(req) {
     return new URL(origin).host === req.headers.host
   } catch {
     return false
+  }
+}
+
+/**
+ * Shallow listing used by the run dialog to confirm a directory path before a
+ * run starts. Only names are returned, never file contents.
+ */
+async function inspectDirectory(target) {
+  const dir = path.resolve(String(target || ''))
+  if (!target) return { ok: false, error: '请填写目录路径' }
+  let stat
+  try {
+    stat = await fsp.stat(dir)
+  } catch {
+    return { ok: false, error: '路径不存在' }
+  }
+  if (!stat.isDirectory()) return { ok: false, error: '这不是目录' }
+  try {
+    const entries = await fsp.readdir(dir, { withFileTypes: true })
+    return {
+      ok: true,
+      path: dir,
+      name: path.basename(dir),
+      count: entries.length,
+      truncated: entries.length > 200,
+      entries: entries.slice(0, 200).map((entry) => ({ name: entry.name, dir: entry.isDirectory() })),
+    }
+  } catch (error) {
+    return { ok: false, error: `无法读取目录: ${error.message}` }
   }
 }
 

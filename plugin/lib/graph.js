@@ -194,8 +194,8 @@ export function stringifyValue(value) {
   if (value === null || value === undefined) return ''
   if (typeof value === 'string') return value
   if (typeof value === 'number' || typeof value === 'boolean') return String(value)
-  if (typeof value === 'object' && (value.kind === 'image' || value.kind === 'file')) {
-    const label = value.kind === 'image' ? '图片' : '文件'
+  if (typeof value === 'object' && (value.kind === 'image' || value.kind === 'file' || value.kind === 'dir')) {
+    const label = value.kind === 'image' ? '图片' : value.kind === 'dir' ? '目录' : '文件'
     return `[${label}] ${value.name || ''} (${value.path || ''})`.trim()
   }
   try {

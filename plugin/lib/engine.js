@@ -351,6 +351,7 @@ export function createEngine({ store, settings, ctx }) {
         if (field.required) throw new Error(`缺少必填入参 "${field.name}"`)
         outputs[field.name] = field.default !== undefined ? field.default : ''
       } else {
+        validateInputValue(field, value)
         outputs[field.name] = value
       }
     }
@@ -664,6 +665,43 @@ export function createEngine({ store, settings, ctx }) {
 
     for (const item of media) {
       const label = item.name || (item.path ? path.basename(item.path) : '') || item.port || '附件'
+      if (item.kind === 'dir') {
+        const scan = scanDirectory(item.path || '')
+        const manifest = scan.files.length
+          ? scan.files.map((file) => `- ${file.rel} (${formatBytes(file.bytes)})`).join('\n')
+          : '(空目录或无法读取)'
+        let section = [
+          `### 目录: ${label}`,
+          `路径: ${item.path || '(未知)'}`,
+          `共 ${scan.files.length} 个文件,合计 ${formatBytes(scan.total)}${scan.truncated ? '(已截断:超过 ${DIR_MAX_FILES} 个文件或 ${DIR_MAX_DEPTH} 层深度)' : ''}`,
+          '',
+          '文件清单:',
+          manifest,
+        ].join('\n')
+        if (scan.files.length === 0) notes.push(`${label}: 目录为空或无法读取`)
+        const inlined = []
+        let budget = DIR_TEXT_BUDGET
+        for (const file of scan.files) {
+          if (budget <= 0) break
+          if (file.bytes > 2 * 1024 * 1024) continue
+          let fileBytes
+          try {
+            fileBytes = fs.readFileSync(file.path)
+          } catch {
+            continue
+          }
+          if (!looksTextual(fileBytes)) continue
+          const text = fileBytes.toString('utf8').slice(0, Math.min(DIR_FILE_TEXT_LIMIT, budget))
+          if (!text) continue
+          budget -= text.length
+          inlined.push(`#### ${file.rel}\n\`\`\`\n${text}\n\`\`\``)
+        }
+        if (inlined.length) {
+          section += `\n\n已内联 ${inlined.length} 个文本文件(总预算 ${DIR_TEXT_BUDGET} 字):\n\n${inlined.join('\n\n')}`
+        }
+        sections.push(section)
+        continue
+      }
       const header = [
         `### ${item.kind === 'image' ? '图片' : '文件'}: ${label}`,
         `路径: ${item.path || '(未知)'}`,
@@ -842,11 +880,19 @@ function trimRun(run) {
 
 const MEDIA_MAX_BYTES = 20 * 1024 * 1024
 const TEXT_INLINE_LIMIT = 40000
+const DIR_MAX_FILES = 200
+const DIR_MAX_DEPTH = 6
+const DIR_TEXT_BUDGET = 60000
+const DIR_FILE_TEXT_LIMIT = 20000
+const DIR_SKIP = new Set([
+  'node_modules', '.git', '.svn', '.hg', 'dist', 'build', 'out', 'target',
+  'vendor', '__pycache__', '.venv', 'venv', '.idea', '.vscode', '.next',
+])
 const IMAGE_TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' }
 
 /** A media input value: `{kind: 'image'|'file', path, name, mediaType, bytes}`. */
 function isMedia(value) {
-  return Boolean(value) && typeof value === 'object' && (value.kind === 'image' || value.kind === 'file')
+  return Boolean(value) && typeof value === 'object' && (value.kind === 'image' || value.kind === 'file' || value.kind === 'dir')
 }
 
 function collectMedia(inputs) {
@@ -866,6 +912,68 @@ function readMediaBytes(item) {
   } catch {
     return null
   }
+}
+
+/** Fail an input node early when a path was typed but does not exist. */
+function validateInputValue(field, value) {
+  if (!field || (field.type !== 'image' && field.type !== 'file' && field.type !== 'dir')) return
+  const target = value && typeof value === 'object' ? value.path : ''
+  if (!target) throw new Error(`入参 "${field.name}" 缺少路径`)
+  let stat
+  try {
+    stat = fs.statSync(target)
+  } catch {
+    throw new Error(`入参 "${field.name}" 的路径不存在: ${target}`)
+  }
+  if (field.type === 'dir') {
+    if (!stat.isDirectory()) throw new Error(`入参 "${field.name}" 不是目录: ${target}`)
+  } else if (!stat.isFile()) {
+    throw new Error(`入参 "${field.name}" 不是文件: ${target}`)
+  }
+}
+
+/** Bounded recursive listing used to describe a directory input to the model. */
+function scanDirectory(rootPath) {
+  const files = []
+  let total = 0
+  let truncated = false
+  if (!rootPath) return { files, total, truncated: true }
+  const walk = (current, depth) => {
+    if (depth > DIR_MAX_DEPTH) {
+      truncated = true
+      return
+    }
+    let entries
+    try {
+      entries = fs.readdirSync(current, { withFileTypes: true })
+    } catch {
+      return
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name))
+    for (const entry of entries) {
+      if (files.length >= DIR_MAX_FILES) {
+        truncated = true
+        return
+      }
+      if (DIR_SKIP.has(entry.name)) continue
+      const full = path.join(current, entry.name)
+      if (entry.isDirectory()) {
+        walk(full, depth + 1)
+        continue
+      }
+      if (!entry.isFile()) continue
+      let stat
+      try {
+        stat = fs.statSync(full)
+      } catch {
+        continue
+      }
+      files.push({ path: full, name: entry.name, rel: path.relative(rootPath, full), bytes: stat.size })
+      total += stat.size
+    }
+  }
+  walk(rootPath, 0)
+  return { files, total, truncated }
 }
 
 function looksTextual(bytes) {

@@ -43,7 +43,7 @@ window.__ModuleLoader__.load({
 
     // ---------------------------------------------------------------- constants
 
-    const TYPE_LABEL = { text: '文本', json: 'JSON', image: '图片', file: '文件', any: '任意' }
+    const TYPE_LABEL = { text: '文本', json: 'JSON', image: '图片', file: '文件', dir: '目录', any: '任意' }
     const OUTPUT_TYPE_LABEL = { text: '文本', json: 'JSON', any: '任意' }
     const NODE_META = {
       agent: { label: 'Agent', color: 'var(--dsw-alias-brand-primary)' },
@@ -1725,7 +1725,7 @@ window.__ModuleLoader__.load({
               : null,
             runState.outputs
               ? Object.entries(runState.outputs).map(([name, value]) =>
-                value && typeof value === 'object' && (value.kind === 'image' || value.kind === 'file')
+                value && typeof value === 'object' && (value.kind === 'image' || value.kind === 'file' || value.kind === 'dir')
                   ? h('div', { key: name, style: { marginTop: 6 } },
                     h('div', { className: 'nr-mini' }, `输出 ${name}`),
                     h(MediaValue, { value }))
@@ -1848,18 +1848,38 @@ window.__ModuleLoader__.load({
     function RunDialog(props) {
       const keyOf = (node, field) => `${node.id}:${field.name}`
       const isMediaField = (field) => field.type === 'image' || field.type === 'file'
+      const isDirField = (field) => field.type === 'dir'
       const [values, setValues] = useState(() => {
         const initial = {}
         for (const { node, field } of props.fields) initial[keyOf(node, field)] = ''
         return initial
       })
       const [files, setFiles] = useState({})
+      const [dirStatus, setDirStatus] = useState({})
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState('')
       const missing = props.fields.filter(({ node, field }) => {
         if (!field.required) return false
-        return isMediaField(field) ? !files[keyOf(node, field)] : !String(values[keyOf(node, field)] || '').trim()
+        if (isMediaField(field)) return !files[keyOf(node, field)]
+        return !String(values[keyOf(node, field)] || '').trim()
       })
+      const checkDir = async (key) => {
+        const target = String(values[key] || '').trim()
+        if (!target) {
+          setDirStatus({ ...dirStatus, [key]: '先填写路径' })
+          return
+        }
+        setDirStatus({ ...dirStatus, [key]: '检查中…' })
+        try {
+          const info = await api('GET', `/listing?path=${encodeURIComponent(target)}`)
+          setDirStatus({
+            ...dirStatus,
+            [key]: info.ok ? `✓ 可读,${info.count} 个条目${info.truncated ? '(仅显示前 200)' : ''}` : `✗ ${info.error}`,
+          })
+        } catch (err) {
+          setDirStatus({ ...dirStatus, [key]: `✗ ${err.message}` })
+        }
+      }
       const start = async () => {
         if (missing.length > 0 || busy) return
         setBusy(true)
@@ -1868,7 +1888,10 @@ window.__ModuleLoader__.load({
           const inputs = {}
           for (const { node, field } of props.fields) {
             const key = keyOf(node, field)
-            if (isMediaField(field)) {
+            if (isDirField(field)) {
+              const target = String(values[key] || '').trim()
+              if (target) inputs[field.name] = { kind: 'dir', path: target, name: baseName(target), mediaType: 'inode/directory', bytes: 0 }
+            } else if (isMediaField(field)) {
               const file = files[key]
               if (file) inputs[field.name] = await uploadFile(file)
             } else if (values[key]) {
@@ -1898,6 +1921,18 @@ window.__ModuleLoader__.load({
           : props.fields.map(({ node, field }) => {
             const key = keyOf(node, field)
             const label = `${node.name || '输入'} · ${field.name}${field.required ? ' *' : ''}`
+            if (isDirField(field)) {
+              return h(Field, { key, label },
+                h('div', { className: 'nr-media-pick' },
+                  h(TextInput, {
+                    value: values[key] || '',
+                    placeholder: '例如 D:\\workspace\\project 或 /home/me/project',
+                    onChange: (e) => setValues({ ...values, [key]: e.target.value }),
+                  }),
+                  h('div', { style: { display: 'flex', gap: 6, alignItems: 'center' } },
+                    h(Btn, { onClick: () => checkDir(key) }, '检查目录'),
+                    h('span', { className: 'nr-mini' }, dirStatus[key] || '本地目录路径,运行时读取清单并内联文本文件'))))
+            }
             if (isMediaField(field)) {
               return h(Field, { key, label },
                 h('div', { className: 'nr-media-pick' },
@@ -1928,6 +1963,11 @@ window.__ModuleLoader__.load({
       return `${(value / 1024 / 1024).toFixed(1)} MB`
     }
 
+    function baseName(target) {
+      const parts = String(target || '').split(/[\\/]+/).filter(Boolean)
+      return parts[parts.length - 1] || String(target || '')
+    }
+
     function readFileBase64(file) {
       return new Promise((resolve, reject) => {
         const reader = new FileReader()
@@ -1948,7 +1988,11 @@ window.__ModuleLoader__.load({
 
     function MediaValue(props) {
       const value = props.value
-      if (!value || typeof value !== 'object' || (value.kind !== 'image' && value.kind !== 'file')) return null
+      if (!value || typeof value !== 'object') return null
+      if (value.kind === 'dir') {
+        return h('span', { className: 'nr-mini', title: value.path }, `📁 ${value.name || value.path}`)
+      }
+      if (value.kind !== 'image' && value.kind !== 'file') return null
       const url = `${API}/media?path=${encodeURIComponent(value.path || '')}`
       return value.kind === 'image'
         ? h('a', { href: url, target: '_blank', rel: 'noreferrer', title: value.path },

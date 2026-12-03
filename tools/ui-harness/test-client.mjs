@@ -58,7 +58,7 @@ const state = {
       description: '输入 → 侦察 → 输出',
       version: 1,
       nodes: [
-        { id: 'n1', type: 'input', name: '范围', position: { x: 20, y: 40 }, fields: [{ name: 'target', type: 'text', required: true }, { name: 'shot', type: 'image', required: false }] },
+        { id: 'n1', type: 'input', name: '范围', position: { x: 20, y: 40 }, fields: [{ name: 'target', type: 'text', required: true }, { name: 'shot', type: 'image', required: false }, { name: 'folder', type: 'dir', required: false }] },
         { id: 'n2', type: 'agent', name: '侦察员', position: { x: 320, y: 40 }, ref: 'recon', overrides: { goal: '', systemPrompt: '', outputFormat: '' } },
         { id: 'n3', type: 'output', name: '报告', position: { x: 640, y: 40 }, fields: [{ name: 'text', type: 'text' }] },
       ],
@@ -126,6 +126,7 @@ global.fetch = async (url, options = {}) => {
   let body = { ok: true }
   if (target.includes('/state')) body = state
   else if (target.includes('/models')) body = { providers: [{ id: 'bailian', name: 'Bailian' }], models: [{ id: 'm1', name: 'M1' }], defaults: state.defaults }
+  else if (target.includes('/listing')) body = { ok: true, path: 'C:/tmp', name: 'tmp', count: 2, truncated: false, entries: [{ name: 'a.txt', dir: false }] }
   else if (target.includes('/runs/run-1')) body = state.runs[0]
   else if (target.includes('/runs')) body = { runs: state.runs }
   else if (target.includes('/workflows/')) body = state.workflows[0]
@@ -288,6 +289,8 @@ if (runButton) {
   const fileInput = host.querySelector('.nr-modal input[type="file"]')
   check('run dialog opens for the workflow', Boolean(dialog && dialog.textContent.includes('运行工作流')))
   check('image input renders a file picker', Boolean(fileInput))
+  check('directory input renders a path field with a check action',
+    Boolean(dialog && dialog.textContent.includes('检查目录') && dialog.querySelector('input[placeholder*="workspace"]')))
   await act(async () => {
     dom.window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   })
