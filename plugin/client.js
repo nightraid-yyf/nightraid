@@ -2816,7 +2816,15 @@ window.__ModuleLoader__.load({
           selectedId: choice || 'off',
           side: 'top',
           portal: true,
-          onSelect: (id) => { setOpen(false); setChoice(id === 'off' ? '' : id) },
+          onSelect: (id) => {
+            setOpen(false)
+            const next = id === 'off' ? '' : id
+            setChoice(next)
+            if (next !== '') {
+              const workflow = workflows.find((item) => item.id === next)
+              if (workflow && typeof props.prime === 'function') props.prime(workflow)
+            }
+          },
           onClose: () => { setOpen(false) },
           anchor: h('button', {
             type: 'button',
@@ -2846,16 +2854,35 @@ window.__ModuleLoader__.load({
         ctx.slots.inject('sidebar.panellist', () =>
           ctx.slots.register({ name: 'sidebar.panellist', id: PANEL_ID, order: 20, label: () => panelLabel(ctx) }, NightraidIcon),
         )
-        // Composer tool row, next to the permission control.
-        ctx.slots.inject('conversation.input.left', () =>
-          ctx.slots.register({
+        // Composer tool row, next to the permission control. Picking a workflow
+        // writes the command prefix into the draft, so the next Enter is the
+        // workflow's input instead of a chat message.
+        ctx.inject(['sessions', 'conversation'], (scope) => {
+          scope.slots.inject('conversation.input.left', () => scope.slots.register({
             name: 'conversation.input.left',
             id: 'nightraid-run',
             order: 5,
             label: () => '编排器',
-            inject: (sessionId) => ({ sessionId }),
-          }, WorkflowRunControl),
-        )
+            inject: (sessionId) => ({
+              sessionId,
+              prime: (workflow) => {
+                try {
+                  const actx = scope.sessions.scope(sessionId)
+                  if (actx === undefined) return
+                  const input = scope.conversation.input.for(actx)
+                  const store = input.state
+                  const state = store && typeof store.get === 'function' ? store.get() : store && store.value
+                  const draft = state && typeof state.draft === 'string' ? state.draft : ''
+                  if (draft.trim() !== '' && !draft.startsWith('/nightraid')) return
+                  input.setDraft(`/nightraid ${workflow.id} `)
+                  input.focus()
+                } catch {
+                  // No live composer for this session: the picker still holds the choice.
+                }
+              },
+            }),
+          }, WorkflowRunControl))
+        })
       },
     }
   },
