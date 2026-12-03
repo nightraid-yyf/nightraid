@@ -408,16 +408,6 @@ window.__ModuleLoader__.load({
       .nr-pick-chevron{display:inline-flex;flex:0 0 auto;color:var(--dsw-alias-label-caption);
         transition:transform 120ms ease}
       .nr-pick-chevron.open{transform:rotate(180deg)}
-      /* Text field in the same family: no border, no fill. */
-      .nr-run-input{height:28px;width:200px;border:none;border-radius:var(--dsw-radius-sm);background:transparent;
-        color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;padding:0 8px;outline:none}
-      .nr-run-input::placeholder{color:var(--dsw-alias-label-tertiary)}
-      .nr-run-go{height:28px;border-radius:var(--dsw-radius-sm);border:none;background:0 0;cursor:pointer;
-        color:var(--dsw-alias-label-primary);font-size:13px;font-weight:500;padding:0 8px}
-      .nr-run-go:hover:not([disabled]){background:var(--dsw-alias-interactive-bg-hover)}
-      .nr-run-go[disabled]{color:var(--dsw-alias-label-dimmed);cursor:default}
-      .nr-run-note{font-size:11px;color:var(--dsw-alias-label-tertiary);max-width:96px;overflow:hidden;
-        text-overflow:ellipsis;white-space:nowrap}
       .nr-message-handle{position:absolute;right:92px;top:8px;height:18px;min-width:20px;padding:0 4px;border-radius:9px;
         font-size:10px;display:inline-flex;align-items:center;justify-content:center;cursor:alias;
         border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);z-index:3}
@@ -2803,9 +2793,6 @@ window.__ModuleLoader__.load({
     function WorkflowRunControl(props) {
       const [workflows, setWorkflows] = useState([])
       const [choice, setChoice] = useState(() => runSelectionFor(props.sessionId))
-      const [text, setText] = useState('')
-      const [busy, setBusy] = useState(false)
-      const [note, setNote] = useState('')
       const [open, setOpen] = useState(false)
       useEffect(() => { setOpen(false) }, [props.sessionId])
       useEffect(() => {
@@ -2817,66 +2804,33 @@ window.__ModuleLoader__.load({
       }, [])
       useEffect(() => { runRememberSelection(props.sessionId, choice) }, [props.sessionId, choice])
       const current = workflows.find((workflow) => workflow.id === choice) || null
-      const runNow = async () => {
-        if (!current || busy) return
-        setBusy(true)
-        setNote('')
-        try {
-          const result = await api('POST', '/chat/run', {
-            sessionId: props.sessionId,
-            workflowId: current.id,
-            input: text,
-          })
-          setNote(result && result.ok ? '已运行' : '未运行')
-          if (result && result.ok) setText('')
-        } catch (error) {
-          setNote(error.message || '运行失败')
-        } finally {
-          setBusy(false)
-        }
-      }
       const currentLabel = current ? current.name : '编排器:关'
 
       const items = [{ id: 'off', label: '编排器:关' }].concat(
         workflows.map((workflow) => ({ id: workflow.id, label: workflow.name })))
 
-      const picker = h(Menu, {
-        open,
-        items,
-        selectedId: choice || 'off',
-        side: 'top',
-        portal: true,
-        onSelect: (id) => { setOpen(false); setChoice(id === 'off' ? '' : id) },
-        onClose: () => { setOpen(false) },
-        anchor: h('button', {
-          type: 'button',
-          className: 'nr-pick-trigger',
-          title: '选择要运行的工作流(默认为关)',
-          'aria-label': `工作流: ${currentLabel}`,
-          onClick: () => setOpen(!open),
-        },
-        h('span', { className: 'nr-pick-label' }, currentLabel),
-        h('span', { className: open ? 'nr-pick-chevron open' : 'nr-pick-chevron', 'aria-hidden': 'true' },
-          h(IconChevronDownOutlineRegular))),
-      })
-
       return h('div', { className: 'nr-run-control' },
-        picker,
-        current ? h(React.Fragment, null,
-          h('input', {
-            className: 'nr-run-input',
-            value: text,
-            placeholder: '输入内容…',
-            onChange: (event) => setText(event.target.value),
-            onKeyDown: (event) => {
-              if (event.key === 'Enter' && !event.shiftKey) {
-                event.preventDefault()
-                runNow()
-              }
-            },
-          }),
-          h('button', { className: 'nr-run-go', type: 'button', disabled: busy, onClick: runNow }, busy ? '运行中…' : '运行')) : null,
-        note ? h('span', { className: 'nr-run-note', title: note }, note) : null)
+        h(Menu, {
+          open,
+          items,
+          selectedId: choice || 'off',
+          side: 'top',
+          portal: true,
+          onSelect: (id) => { setOpen(false); setChoice(id === 'off' ? '' : id) },
+          onClose: () => { setOpen(false) },
+          anchor: h('button', {
+            type: 'button',
+            className: 'nr-pick-trigger',
+            title: current
+              ? `已选「${current.name}」:在输入框输入内容或添加附件,回车直接交给该工作流`
+              : '选择要运行的工作流(默认为关)',
+            'aria-label': `工作流: ${currentLabel}`,
+            onClick: () => setOpen(!open),
+          },
+          h('span', { className: 'nr-pick-label' }, currentLabel),
+          h('span', { className: open ? 'nr-pick-chevron open' : 'nr-pick-chevron', 'aria-hidden': 'true' },
+            h(IconChevronDownOutlineRegular))),
+        }))
     }
 
     return {
