@@ -57,6 +57,7 @@ export function createEngine({ store, settings, ctx }) {
         name: nodeLabel(node),
         status: 'pending',
         outputs: {},
+        sessions: [],
         error: null,
         startedAt: 0,
         endedAt: 0,
@@ -100,8 +101,8 @@ export function createEngine({ store, settings, ctx }) {
   }
 
   function listRuns(limit) {
-    const live = Array.from(active.values()).map(snapshot)
-    const stored = store.listRuns(limit)
+    const live = Array.from(active.values()).map(snapshot).map(trimRun)
+    const stored = store.listRuns(limit).map(trimRun)
     const byId = new Map()
     for (const run of stored) byId.set(run.id, run)
     for (const run of live) byId.set(run.id, run)
@@ -293,11 +294,14 @@ export function createEngine({ store, settings, ctx }) {
       const result = await executeNode(node, { inputs, ports, run, signal: runSignal })
       state.outputs = result && result.outputs ? result.outputs : {}
       state.usage = result && result.usage ? result.usage : null
+      state.sessions = result && result.sessions ? result.sessions : []
       if (state.usage) addUsage(run, state.usage)
       state.status = 'done'
       state.endedAt = Date.now()
       pushLog(run, node.id, 'info', '完成')
     } catch (error) {
+      // Keep the failed attempt's transcript so the node can explain itself.
+      if (error && error.session) state.sessions = [error.session]
       if (runSignal.aborted) {
         state.status = 'cancelled'
         state.error = '运行被取消'
@@ -367,7 +371,11 @@ export function createEngine({ store, settings, ctx }) {
     if (!agent) throw new Error(`agent 不存在: ${node.ref}`)
     const { inputs, run, signal } = context
     const result = await runAgentCall(agent, node, inputs, run, signal)
-    return { outputs: shapeAgentOutputs(agent, node, result.text), usage: result.usage }
+    return {
+      outputs: shapeAgentOutputs(agent, node, result.text),
+      usage: result.usage,
+      sessions: result.session ? [result.session] : [],
+    }
   }
 
   async function runTeamNode(node, context) {
@@ -377,7 +385,7 @@ export function createEngine({ store, settings, ctx }) {
     const result = await runTeamCall(team, node, inputs, run, signal)
     const outputs = shapeAgentOutputs(team, node, result.text)
     outputs.members = result.members
-    return { outputs, usage: result.usage }
+    return { outputs, usage: result.usage, sessions: result.sessions || [] }
   }
 
   // ------------------------------------------------------------ model calls
@@ -389,7 +397,19 @@ export function createEngine({ store, settings, ctx }) {
     const system = buildSystemPrompt({ ...agent, systemPrompt }, goal, override.outputFormat || agent.outputFormat)
     const user = buildUserPrompt(run.id, inputs, extra)
     const route = resolveModel(agent.model)
-    const result = await callModel({ system, user, route, signal, label: agent.name || agent.id })
+    const role = (extra && extra.role) || 'agent'
+    const result = await callModel({
+      system,
+      user,
+      route,
+      signal,
+      label: agent.name || agent.id,
+      meta: {
+        label: agent.name || agent.id,
+        role,
+        ...(extra && extra.round ? { round: extra.round } : {}),
+      },
+    })
     return result
   }
 
@@ -408,17 +428,24 @@ export function createEngine({ store, settings, ctx }) {
       usageTotal.outputTokens += Number(usage.outputTokens || 0)
     }
     const direct = members.filter((m) => m !== lead)
+    const sessions = []
+    const collect = (res) => {
+      add(res.usage)
+      if (res.session) sessions.push(res.session)
+      return res
+    }
     let text = ''
 
     if (team.pattern === 'sequential') {
       const prior = []
       for (let index = 0; index < members.length; index += 1) {
         const member = members[index]
-        const res = await runAgentCall(member, { overrides: {} }, inputs, run, signal, {
+        const res = collect(await runAgentCall(member, { overrides: {} }, inputs, run, signal, {
           instruction: `你是第 ${index + 1} 位成员。先完成你自己的职责;若上文已有他人结论,在此基础上推进,不要重复。`,
           prior: prior.map((entry) => ({ name: entry.name, text: entry.text })),
-        })
-        add(res.usage)
+          role: 'member',
+        }))
+        if (res.session) res.session.order = index + 1
         membersResult.members.push({ agent: member.id, name: member.name, text: res.text })
         prior.push({ name: member.name, text: res.text })
       }
@@ -426,35 +453,34 @@ export function createEngine({ store, settings, ctx }) {
     } else if (team.pattern === 'parallel') {
       const results = await Promise.all(
         members.map(async (member) => {
-          const res = await runAgentCall(member, { overrides: {} }, inputs, run, signal, {})
-          add(res.usage)
+          const res = collect(await runAgentCall(member, { overrides: {} }, inputs, run, signal, { role: 'member' }))
           return { agent: member.id, name: member.name, text: res.text }
         }),
       )
       membersResult.members = results
       text = results.map((entry) => `## ${entry.name}\n${entry.text}`).join('\n\n')
     } else if (team.pattern === 'supervisor') {
-      const plan = await runAgentCall(lead, { overrides: {} }, inputs, run, signal, {
+      const plan = collect(await runAgentCall(lead, { overrides: {} }, inputs, run, signal, {
         instruction: '你是本小组的协调者。请把任务拆解为可并行执行的子任务,列出:目标、产出物、验收标准。不要自己完成子任务。',
-      })
-      add(plan.usage)
+        role: 'plan',
+      }))
       membersResult.members.push({ agent: lead.id, name: lead.name, text: plan.text, role: 'plan' })
       const results = await Promise.all(
         direct.map(async (member) => {
-          const res = await runAgentCall(member, { overrides: {} }, inputs, run, signal, {
+          const res = collect(await runAgentCall(member, { overrides: {} }, inputs, run, signal, {
             instruction: '执行协调者分配给你的子任务。只输出你的结果,不要复述任务背景。',
             plan: plan.text,
-          })
-          add(res.usage)
+            role: 'member',
+          }))
           return { agent: member.id, name: member.name, text: res.text }
         }),
       )
       membersResult.members.push(...results)
-      const synthesis = await runAgentCall(lead, { overrides: {} }, inputs, run, signal, {
+      const synthesis = collect(await runAgentCall(lead, { overrides: {} }, inputs, run, signal, {
         instruction: '以下是各成员的结果,请汇总为最终交付物:去重、消解冲突、保留证据。',
         reports: results.map((entry) => ({ name: entry.name, text: entry.text })),
-      })
-      add(synthesis.usage)
+        role: 'synthesis',
+      }))
       membersResult.members.push({ agent: lead.id, name: lead.name, text: synthesis.text, role: 'synthesis' })
       text = synthesis.text
     } else if (team.pattern === 'debate') {
@@ -463,23 +489,25 @@ export function createEngine({ store, settings, ctx }) {
       for (let round = 1; round <= rounds; round += 1) {
         const answers = await Promise.all(
           members.map(async (member) => {
-            const res = await runAgentCall(member, { overrides: {} }, inputs, run, signal, {
+            const res = collect(await runAgentCall(member, { overrides: {} }, inputs, run, signal, {
               instruction: `第 ${round} 轮:独立给出你的判断与依据;如果上一轮已有结论,指出你同意或反对哪一点。`,
               round,
               previous,
-            })
-            add(res.usage)
+              role: 'debate',
+            }))
+            if (res.session) res.session.round = round
             return { agent: member.id, name: member.name, text: res.text }
           }),
         )
         membersResult.members.push({ round, answers })
-        const synthesis = await runAgentCall(lead, { overrides: {} }, inputs, run, signal, {
+        const synthesis = collect(await runAgentCall(lead, { overrides: {} }, inputs, run, signal, {
           instruction: `围绕同一问题做第 ${round} 轮裁决,给出当前最佳结论与仍存分歧。`,
           reports: answers,
           round,
           previous,
-        })
-        add(synthesis.usage)
+          role: 'synthesis',
+        }))
+        if (synthesis.session) synthesis.session.round = round
         previous = synthesis.text
       }
       text = previous
@@ -502,7 +530,7 @@ export function createEngine({ store, settings, ctx }) {
     }
 
     if (goal) membersResult.goal = goal
-    return { text, members: membersResult.members, usage: usageTotal }
+    return { text, members: membersResult.members, usage: usageTotal, sessions }
   }
 
   function resolveModel(override) {
@@ -521,7 +549,7 @@ export function createEngine({ store, settings, ctx }) {
     }
   }
 
-  async function callModel({ system, user, route, signal, label }) {
+  async function callModel({ system, user, route, signal, label, meta }) {
     const llm = ctx.get('llm')
     if (!llm) throw new Error('llm 服务不可用')
     // A manual controller keeps the timeout timer disposable and lets a timeout
@@ -531,9 +559,26 @@ export function createEngine({ store, settings, ctx }) {
     if (typeof timer.unref === 'function') timer.unref()
     const timeoutSignal = timeout.signal
     const combined = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal
+    const startedAt = Date.now()
     let text = ''
+    let reasoning = ''
     let usage = null
     let failure = null
+    const snapshot = (finalText) => ({
+      label: (meta && meta.label) || label || '模型调用',
+      role: (meta && meta.role) || 'agent',
+      provider: route.provider,
+      model: route.model,
+      reasoningEffort: route.reasoningEffort || null,
+      system: clipText(system, 8000),
+      user: clipText(user, 12000),
+      assistant: clipText(finalText, 12000),
+      reasoning: clipText(reasoning, 4000),
+      usage: usage || null,
+      startedAt,
+      endedAt: Date.now(),
+      ...(meta && meta.round ? { round: meta.round } : {}),
+    })
     try {
       const stream = llm.stream({
         provider: route.provider,
@@ -547,6 +592,7 @@ export function createEngine({ store, settings, ctx }) {
       })
       for await (const chunk of stream) {
         if (chunk.type === 'text-delta') text += chunk.text
+        else if (chunk.type === 'reasoning-delta') reasoning += chunk.text
         else if (chunk.type === 'usage') usage = chunk.usage
         else if (chunk.type === 'finish') {
           if (chunk.reason.kind === 'error') failure = chunk.reason.failure
@@ -557,6 +603,7 @@ export function createEngine({ store, settings, ctx }) {
     } finally {
       clearTimeout(timer)
     }
+    const session = snapshot(text.trim())
     if (failure) {
       const cancelled = signal && signal.aborted
       const timedOut = !cancelled && timeoutSignal.aborted
@@ -567,12 +614,22 @@ export function createEngine({ store, settings, ctx }) {
           : `调用失败: ${failure.message || failure.code || 'unknown'}`
       const error = new Error(`${label || '模型'} ${message}`)
       error.code = failure.code
+      error.session = session
       throw error
     }
     if (!text.trim()) {
-      throw new Error(`${label || '模型'} 返回空内容`)
+      const error = new Error(`${label || '模型'} 返回空内容`)
+      error.session = session
+      throw error
     }
-    return { text: text.trim(), usage }
+    return { text: text.trim(), usage, session }
+  }
+
+  /** Bound prompt text so a run record stays small enough to keep hundreds. */
+  function clipText(value, limit) {
+    if (typeof value !== 'string') return value === undefined || value === null ? '' : String(value)
+    if (value.length <= limit) return value
+    return `${value.slice(0, limit)}\n…(已截断 ${value.length - limit} 字)`
   }
 
   // ------------------------------------------------------------ helpers
@@ -696,6 +753,16 @@ export function createEngine({ store, settings, ctx }) {
 function cloneJson(value) {
   if (value === undefined || value === null) return value
   return JSON.parse(JSON.stringify(value))
+}
+
+/** Run-list projection: status and outputs without the per-node transcripts. */
+function trimRun(run) {
+  const nodes = {}
+  for (const [id, node] of Object.entries(run.nodes || {})) {
+    const { sessions, ...rest } = node
+    nodes[id] = rest
+  }
+  return { ...run, nodes, log: (run.log || []).slice(-40) }
 }
 
 function groupEdges(edges, keyOf) {

@@ -125,6 +125,19 @@ async function main() {
   check('team produced synthesis', typeof teamValue === 'string' && teamValue.length > 0, String(teamValue).slice(0, 60))
   check('team ran both members', String(teamValue || '').includes('草莓') || String(teamValue || '').includes('天空'))
 
+  // ---- node conversations recorded with the run
+  const detailB = await call('GET', `/runs/${encodeURIComponent(runB.id)}`)
+  const teamSessions = (detailB.nodes.t1 && detailB.nodes.t1.sessions) || []
+  check('team node records every member conversation', teamSessions.length >= 2, `sessions=${teamSessions.length}`)
+  const firstSession = teamSessions[0] || {}
+  check('session keeps prompt, input and reply',
+    Boolean(firstSession.system && firstSession.user && firstSession.assistant && firstSession.model),
+    Object.keys(firstSession).join(','))
+  const stateAfter = await call('GET', '/state')
+  const listed = (stateAfter.runs || []).find((item) => item.id === runB.id)
+  const leaked = listed ? Object.values(listed.nodes).some((node) => node.sessions && node.sessions.length > 0) : false
+  check('run list omits transcripts (payload stays small)', !leaked)
+
   // ---- C. validation rejects a cyclic graph
   let rejected = false
   try {

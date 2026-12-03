@@ -69,7 +69,51 @@ const state = {
       viewport: { x: 0, y: 0, zoom: 1 },
     },
   ],
-  runs: [],
+  runs: [
+    {
+      id: 'run-1',
+      workflowId: 'flow-1',
+      workflowName: '示例流程',
+      status: 'running',
+      startedAt: Date.now() - 4000,
+      endedAt: 0,
+      inputs: { target: 'example.com' },
+      outputs: {},
+      edges: {},
+      log: [{ time: Date.now(), node: null, level: 'info', message: '开始运行' }],
+      usage: { inputTokens: 12, outputTokens: 34 },
+      nodes: {
+        n1: { id: 'n1', type: 'input', name: '范围', status: 'done', outputs: { target: 'example.com' }, sessions: [], startedAt: Date.now() - 4000, endedAt: Date.now() - 3990, error: null, usage: null },
+        n2: {
+          id: 'n2',
+          type: 'agent',
+          name: '侦察员',
+          status: 'done',
+          outputs: { text: '发现 3 个子域' },
+          error: null,
+          startedAt: Date.now() - 3900,
+          endedAt: Date.now() - 2000,
+          usage: { inputTokens: 10, outputTokens: 20 },
+          sessions: [
+            {
+              label: '侦察员',
+              role: 'agent',
+              provider: 'bailian',
+              model: 'deepseek-v4.1-flash-1017',
+              system: '你是一名侦察专家',
+              user: '<<<DATA run name="target">>>example.com<<<END>>>',
+              assistant: '发现 3 个子域',
+              reasoning: '',
+              usage: { inputTokens: 10, outputTokens: 20 },
+              startedAt: Date.now() - 3900,
+              endedAt: Date.now() - 2000,
+            },
+          ],
+        },
+        n3: { id: 'n3', type: 'output', name: '报告', status: 'pending', outputs: {}, sessions: [], startedAt: 0, endedAt: 0, error: null, usage: null },
+      },
+    },
+  ],
   defaults: { provider: 'bailian', model: 'deepseek-v4.1-flash-1017', reasoningEffort: '' },
   dataDir: 'C:/tmp/nightriad',
   warnings: [],
@@ -82,7 +126,8 @@ global.fetch = async (url, options = {}) => {
   let body = { ok: true }
   if (target.includes('/state')) body = state
   else if (target.includes('/models')) body = { providers: [{ id: 'bailian', name: 'Bailian' }], models: [{ id: 'm1', name: 'M1' }], defaults: state.defaults }
-  else if (target.includes('/runs')) body = { runs: [] }
+  else if (target.includes('/runs/run-1')) body = state.runs[0]
+  else if (target.includes('/runs')) body = { runs: state.runs }
   else if (target.includes('/workflows/')) body = state.workflows[0]
   return { ok: true, status: 200, statusText: 'OK', text: async () => JSON.stringify(body) }
 }
@@ -194,6 +239,39 @@ if (editButtons.length > 0) {
   check('agent editor shows prompt field', modalHtml.includes('systemPrompt'))
 } else {
   check('agent editor modal opens', false, 'no edit button found')
+}
+
+// ---- node conversations: a completed node exposes its transcript
+await act(async () => {
+  const dialog = host.querySelector('.nr-modal-back')
+  if (dialog) {
+    const cancel = Array.from(dialog.querySelectorAll('button')).find((button) => button.textContent === '取消')
+    if (cancel) cancel.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
+  }
+  await new Promise((resolve) => setTimeout(resolve, 30))
+})
+
+const badge = host.querySelector('.nr-node-msg')
+check('node shows a session badge after running', Boolean(badge), badge && badge.textContent)
+if (badge) {
+  await act(async () => {
+    badge.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
+  })
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 30))
+  })
+  const transcript = host.innerHTML
+  check('session modal opens from the badge', transcript.includes('会话 · 侦察员'))
+  check('transcript shows the model output', transcript.includes('模型输出') && transcript.includes('发现 3 个子域'))
+  check('transcript shows the system prompt block', transcript.includes('系统提示词'))
+  check('transcript shows the data envelope input', transcript.includes('输入(含数据信封)') && transcript.includes('DATA run'))
+  await act(async () => {
+    dom.window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  })
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  })
+  check('session modal closes with Escape', !host.innerHTML.includes('会话 · 侦察员'))
 }
 
 const failed = results.filter((result) => !result.ok)

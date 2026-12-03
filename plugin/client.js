@@ -76,6 +76,14 @@ window.__ModuleLoader__.load({
       blocked: '被阻断',
       cancelled: '已取消',
     }
+    const ROLE_LABEL = {
+      agent: 'Agent',
+      member: '成员',
+      parallel: '并行成员',
+      plan: '拆解',
+      synthesis: '汇总',
+      debate: '辩论',
+    }
 
     const NODE_W = 228
     const HEADER_H = 36
@@ -283,6 +291,7 @@ window.__ModuleLoader__.load({
       .nr-modal-back{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:60}
       .nr-modal{width:min(720px,92vw);max-height:86vh;display:flex;flex-direction:column;border-radius:10px;
         background:var(--dsw-alias-bg-overlay);border:1px solid var(--dsw-alias-border-l2);overflow:hidden}
+      .nr-modal.wide{width:min(940px,94vw)}
       .nr-modal-head{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--dsw-alias-border-l1);font-weight:600}
       .nr-modal-body{padding:14px;overflow:auto;display:flex;flex-direction:column;gap:12px}
       .nr-modal-foot{display:flex;gap:8px;justify-content:flex-end;padding:10px 14px;border-top:1px solid var(--dsw-alias-border-l1)}
@@ -315,6 +324,19 @@ window.__ModuleLoader__.load({
       .nr-table{width:100%;border-collapse:collapse;font-size:11px}
       .nr-table td{padding:2px 4px;border-bottom:1px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-secondary)}
       .nr-table td:first-child{color:var(--dsw-alias-label-primary)}
+      .nr-sess{display:flex;gap:10px;min-height:300px}
+      .nr-sess-list{width:184px;flex:none;display:flex;flex-direction:column;gap:4px;max-height:58vh;overflow:auto}
+      .nr-sess-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px;max-height:58vh;overflow:auto}
+      .nr-msg{border:1px solid var(--dsw-alias-border-l1);border-radius:8px;overflow:hidden;background:var(--dsw-alias-bg-base)}
+      .nr-msg-head{display:flex;align-items:center;gap:8px;padding:6px 10px;background:var(--dsw-alias-bg-layer-2);
+        font-size:11px;color:var(--dsw-alias-label-secondary);cursor:pointer;list-style:none}
+      .nr-msg-head::-webkit-details-marker{display:none}
+      .nr-msg-body{padding:8px 10px;white-space:pre-wrap;word-break:break-word;font-size:12px;line-height:1.55;
+        max-height:240px;overflow:auto;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+      .nr-node-msg{position:absolute;right:6px;top:7px;height:20px;padding:0 6px;border-radius:5px;font-size:10px;
+        border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);
+        color:var(--dsw-alias-label-secondary);cursor:pointer;display:inline-flex;align-items:center;gap:3px}
+      .nr-node-msg:hover{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-brand-primary)}
     `
 
     // ---------------------------------------------------------------- atoms
@@ -367,7 +389,7 @@ window.__ModuleLoader__.load({
         { className: 'nr-modal-back', onPointerDown: (e) => { if (e.target === e.currentTarget) props.onClose() } },
         h(
           'div',
-          { className: 'nr-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': props.title },
+          { className: `nr-modal${props.wide ? ' wide' : ''}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': props.title },
           h('div', { className: 'nr-modal-head' }, props.title, h('span', { className: 'nr-spacer' }), props.headExtra || null),
           h('div', { className: 'nr-modal-body', ref: bodyRef }, props.children),
           props.footer ? h('div', { className: 'nr-modal-foot' }, props.footer) : null,
@@ -463,6 +485,7 @@ window.__ModuleLoader__.load({
       const [workflow, setWorkflow] = useState(null)
       const [selection, setSelection] = useState({ nodes: [], edge: null })
       const [modal, setModal] = useState(null)
+      const [sessionView, setSessionView] = useState(null)
       const [run, setRun] = useState(null)
       const [error, setError] = useState('')
       const [notice, setNotice] = useState('')
@@ -961,6 +984,13 @@ window.__ModuleLoader__.load({
                   if (node.type === 'agent') setModal({ type: 'agent', id: node.ref })
                   else if (node.type === 'team') setModal({ type: 'team', id: node.ref })
                 },
+                onOpenSession: (node) => {
+                  const state = run && run.nodes ? run.nodes[node.id] : null
+                  setSessionView({
+                    title: node.name || node.id,
+                    sessions: state && state.sessions ? state.sessions : [],
+                  })
+                },
               })
               : h('div', { style: { flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 } },
                 h('div', { style: { textAlign: 'center', maxWidth: 440 } },
@@ -969,7 +999,16 @@ window.__ModuleLoader__.load({
                   h('div', { style: { display: 'flex', gap: 8, justifyContent: 'center', marginTop: 12 } },
                     h(Btn, { variant: 'primary', onClick: createWorkflow }, '新建工作流'),
                     h(Btn, { onClick: seedExample }, '生成示例')))),
-            run ? h(RunBar, { run, tab: bottomTab, setTab: setBottomTab, onCancel: cancelRun }) : null,
+            run ? h(RunBar, {
+              run,
+              tab: bottomTab,
+              setTab: setBottomTab,
+              onCancel: cancelRun,
+              onOpenSession: (nodeState) => setSessionView({
+                title: nodeState.name || nodeState.id,
+                sessions: nodeState.sessions || [],
+              }),
+            }) : null,
             notice ? h('div', { className: 'nr-toast' }, notice) : null,
           ),
           h(Inspector, {
@@ -992,6 +1031,13 @@ window.__ModuleLoader__.load({
             onOpenDefinition: (node) => {
               if (node.type === 'agent') setModal({ type: 'agent', id: node.ref })
               else if (node.type === 'team') setModal({ type: 'team', id: node.ref })
+            },
+            onOpenSession: (node) => {
+              const state = run && run.nodes ? run.nodes[node.id] : null
+              setSessionView({
+                title: node.name || node.id,
+                sessions: state && state.sessions ? state.sessions : [],
+              })
             },
             onRenameWorkflow: (name) => mutate((draft) => { draft.name = name; return draft }),
             onSetDescription: (description) => mutate((draft) => { draft.description = description; return draft }),
@@ -1062,6 +1108,13 @@ window.__ModuleLoader__.load({
                 setError(err.message)
               }
             },
+          })
+          : null,
+        sessionView
+          ? h(SessionModal, {
+            title: sessionView.title,
+            sessions: sessionView.sessions,
+            onClose: () => setSessionView(null),
           })
           : null,
       )
@@ -1431,10 +1484,14 @@ window.__ModuleLoader__.load({
           onPointerCancel: onPointerUp,
           onDoubleClick: (event) => {
             const nodeEl = event.target.closest ? event.target.closest('[data-node-id]') : null
-            if (nodeEl) {
-              const node = nodeById.get(nodeEl.getAttribute('data-node-id'))
-              if (node) props.onOpenDefinition(node)
-            }
+            if (!nodeEl) return
+            const node = nodeById.get(nodeEl.getAttribute('data-node-id'))
+            if (!node) return
+            const state = run && run.nodes ? run.nodes[node.id] : null
+            // A node that already ran opens its transcript; otherwise the
+            // double click keeps its original meaning (edit the definition).
+            if (state && state.sessions && state.sessions.length > 0) props.onOpenSession(node)
+            else props.onOpenDefinition(node)
           },
           style: {
             backgroundPosition: `${view.x}px ${view.y}px`,
@@ -1460,6 +1517,7 @@ window.__ModuleLoader__.load({
               selected: selection.nodes.includes(node.id),
               runState: run && run.nodes ? run.nodes[node.id] : null,
               isCompatible: (role, portName) => compatible(node.id, role, portName),
+              onOpenSession: props.onOpenSession,
             }))),
         h('div', { style: { position: 'absolute', right: 12, bottom: 12, display: 'flex', gap: 6 } },
           h(Btn, { onClick: fit, title: '适应画布' }, '适配'),
@@ -1472,6 +1530,7 @@ window.__ModuleLoader__.load({
       const { node, geo, defs, selected, runState, isCompatible } = props
       const meta = NODE_META[node.type] || NODE_META.agent
       const statusClass = runState && runState.status && runState.status !== 'pending' ? runState.status : ''
+      const sessionCount = runState && runState.sessions ? runState.sessions.length : 0
       const agent = node.type === 'agent' ? defs.agents.find((a) => a.id === node.ref) : null
       const team = node.type === 'team' ? defs.teams.find((t) => t.id === node.ref) : null
       const subtitle =
@@ -1491,7 +1550,19 @@ window.__ModuleLoader__.load({
         },
         h('div', { className: 'nr-node-head', style: { background: `color-mix(in srgb, ${meta.color} 12%, transparent)` } },
           h('span', { className: 'nr-node-kind', style: { color: meta.color, background: `color-mix(in srgb, ${meta.color} 18%, transparent)` } }, meta.label),
-          h('span', { className: 'nr-node-name', title: node.name }, node.name || node.id)),
+          h('span', { className: 'nr-node-name', title: node.name, style: { paddingRight: sessionCount > 0 ? 54 : 0 } }, node.name || node.id),
+          sessionCount > 0
+            ? h('button', {
+              type: 'button',
+              className: 'nr-node-msg',
+              title: `查看该节点本次运行的会话(${sessionCount} 段)`,
+              onPointerDown: (event) => event.stopPropagation(),
+              onClick: (event) => {
+                event.stopPropagation()
+                if (props.onOpenSession) props.onOpenSession(node)
+              },
+            }, `会话 ${sessionCount}`)
+            : null),
         h('div', { className: 'nr-node-body' },
           h('div', { className: 'nr-col' },
             geo.ports.inputs.map((port) =>
@@ -1540,6 +1611,7 @@ window.__ModuleLoader__.load({
               onUpdate: (patch) => props.onUpdateNode(selectedNode.id, patch),
               onRemove: () => props.onDeleteNode(selectedNode.id),
               onOpenDefinition: () => props.onOpenDefinition(selectedNode),
+              onOpenSession: () => props.onOpenSession(selectedNode),
             })
             : h(WorkflowInspector, {
               workflow,
@@ -1640,6 +1712,10 @@ window.__ModuleLoader__.load({
               h(StatusPill, { status: runState.status }),
               runState.endedAt ? h('span', { className: 'nr-mini' }, `${((runState.endedAt - runState.startedAt) / 1000).toFixed(1)}s`) : null,
               runState.usage ? h('span', { className: 'nr-mini' }, `${runState.usage.inputTokens}/${runState.usage.outputTokens} tokens`) : null),
+            runState.sessions && runState.sessions.length > 0
+              ? h('div', { style: { marginTop: 6 } },
+                h(Btn, { onClick: () => props.onOpenSession() }, `查看会话 (${runState.sessions.length})`))
+              : null,
             runState.error ? h('div', { className: 'nr-banner', style: { marginTop: 6 } }, runState.error) : null,
             runState.outputs && runState.outputs.text
               ? h('div', { className: 'nr-scroll', style: { marginTop: 6 } }, h('div', { className: 'nr-mono' }, String(runState.outputs.text).slice(0, 4000)))
@@ -1738,7 +1814,11 @@ window.__ModuleLoader__.load({
                     h('td', null, statusLabel(node.status)),
                     h('td', null, node.endedAt ? `${((node.endedAt - node.startedAt) / 1000).toFixed(1)}s` : ''),
                     h('td', { title: node.error || (node.outputs && node.outputs.text) || '' },
-                      String((node.outputs && node.outputs.text) || node.error || '').slice(0, 60)))))))
+                      String((node.outputs && node.outputs.text) || node.error || '').slice(0, 60)),
+                    h('td', null,
+                      node.sessions && node.sessions.length > 0
+                        ? h(Btn, { variant: 'ghost', title: '查看这个节点的会话', onClick: () => props.onOpenSession(node) }, '会话')
+                        : ''))))))
           : null,
         tab === 'log'
           ? h('div', { className: 'nr-scroll', style: { maxHeight: 160, margin: '0 12px 8px' } },
@@ -1800,6 +1880,71 @@ window.__ModuleLoader__.load({
                 h(StatusPill, { status: run.status }),
                 h('span', { className: 'nr-item-name' }, run.workflowName || run.workflowId),
                 h('span', { className: 'nr-mini' }, fmtTime(run.startedAt))))),
+      )
+    }
+
+    function sessionRoleLabel(role) {
+      return ROLE_LABEL[role] || role || ''
+    }
+
+    function sessionLabel(session) {
+      const parts = [session.label || '模型调用']
+      if (session.round) parts.push(`第 ${session.round} 轮`)
+      if (session.order) parts.push(`#${session.order}`)
+      return parts.join(' · ')
+    }
+
+    function SessionBlock(props) {
+      const value = typeof props.text === 'string' ? props.text : ''
+      return h(
+        'details',
+        { className: 'nr-msg', open: Boolean(props.open) },
+        h('summary', { className: 'nr-msg-head' }, props.label, h('span', { className: 'nr-spacer' }), `${value.length} 字`),
+        h('div', { className: 'nr-msg-body' }, value || '(空)'),
+      )
+    }
+
+    function SessionTranscript(props) {
+      const session = props.session
+      const duration = session.endedAt && session.startedAt ? ((session.endedAt - session.startedAt) / 1000).toFixed(1) : '—'
+      const usage = session.usage
+        ? `输入 ${session.usage.inputTokens || 0} / 输出 ${session.usage.outputTokens || 0} tokens`
+        : '用量未知'
+      return h(
+        React.Fragment,
+        null,
+        h('div', { className: 'nr-mini' },
+          `${session.provider || '—'} / ${session.model || '—'} · ${duration}s · ${usage}`,
+          session.role ? ` · ${sessionRoleLabel(session.role)}` : ''),
+        h(SessionBlock, { label: '系统提示词', text: session.system, open: false }),
+        h(SessionBlock, { label: '输入(含数据信封)', text: session.user, open: false }),
+        h(SessionBlock, { label: '模型输出', text: session.assistant, open: true }),
+        session.reasoning ? h(SessionBlock, { label: '推理过程', text: session.reasoning, open: false }) : null,
+      )
+    }
+
+    function SessionModal(props) {
+      const sessions = props.sessions || []
+      const [index, setIndex] = useState(0)
+      if (sessions.length === 0) {
+        return h(Modal, { title: `会话 · ${props.title}`, onClose: props.onClose },
+          h('div', { className: 'nr-empty' }, '这个节点没有模型调用:输入、输出与条件节点只做数据流转。'))
+      }
+      const current = sessions[Math.min(index, sessions.length - 1)]
+      return h(Modal, { title: `会话 · ${props.title}`, onClose: props.onClose, wide: true },
+        h('div', { className: 'nr-sess' },
+          sessions.length > 1
+            ? h('div', { className: 'nr-sess-list' },
+              sessions.map((session, i) =>
+                h('div', {
+                  key: i,
+                  className: `nr-item${i === Math.min(index, sessions.length - 1) ? ' active' : ''}`,
+                  onClick: () => setIndex(i),
+                },
+                  h('span', { className: 'nr-item-name' }, sessionLabel(session)),
+                  h('span', { className: 'nr-mini' }, sessionRoleLabel(session.role)))))
+            : null,
+          h('div', { className: 'nr-sess-body' }, h(SessionTranscript, { session: current }))),
       )
     }
 
