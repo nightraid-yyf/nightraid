@@ -22,7 +22,7 @@ export function registerTools(ctx, { ops }) {
       properties: {
         action: {
           type: 'string',
-          enum: ['state', 'list', 'get', 'create', 'update', 'delete', 'duplicate', 'validate', 'run', 'status', 'cancel', 'models', 'export_team'],
+          enum: ['state', 'list', 'get', 'create', 'update', 'delete', 'duplicate', 'validate', 'run', 'status', 'cancel', 'models', 'export_team', 'examples', 'create_example'],
           description: 'Operation to perform.',
         },
         kind: {
@@ -101,6 +101,10 @@ export function registerTools(ctx, { ops }) {
         return ops.duplicateWorkflow(requireId(args))
       case 'export_team':
         return ops.teamFromWorkflow(requireId(args), { name: typeof args.name === 'string' ? args.name : undefined })
+      case 'examples':
+        return { examples: ops.examples() }
+      case 'create_example':
+        return await ops.createExample(requireId(args))
       case 'validate':
         return ops.validate(requireId(args))
       case 'run': {

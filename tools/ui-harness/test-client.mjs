@@ -126,6 +126,7 @@ global.fetch = async (url, options = {}) => {
   let body = { ok: true }
   if (target.includes('/state')) body = state
   else if (target.includes('/models')) body = { providers: [{ id: 'bailian', name: 'Bailian' }], models: [{ id: 'm1', name: 'M1' }], defaults: state.defaults }
+  else if (target.includes('/examples')) body = { examples: [{ id: 'basic', name: '基础链路', description: '最小链路', features: ['Agent'] }] }
   else if (target.includes('/listing')) body = { ok: true, path: 'C:/tmp', name: 'tmp', count: 2, truncated: false, entries: [{ name: 'a.txt', dir: false }] }
   else if (target.includes('/runs/run-1')) body = state.runs[0]
   else if (target.includes('/runs')) body = { runs: state.runs }
@@ -227,7 +228,7 @@ check('canvas nodes rendered', html.includes('nr-node') && html.includes('侦察
 check('edges rendered', (html.match(/nr-edge/g) || []).length >= 2)
 check('palette lists agent definition', html.includes('定义库'))
 check('workflow inspector offers team export', html.includes('另存为 Team'))
-check('palette offers the jury example', html.includes('生成评审团示例'))
+check('palette offers the example gallery', html.includes('打开示例库'))
 check('agent node exposes an interaction handle', Boolean(host.querySelector('[data-interaction-handle]')))
 check('agent node exposes a message handle', Boolean(host.querySelector('[data-message-handle]')))
 
@@ -307,6 +308,26 @@ if (runButton) {
   check('image input renders a file picker', false, 'no run button')
 }
 
+// ---- example gallery
+const galleryButton = Array.from(host.querySelectorAll('button')).find((button) => button.textContent === '打开示例库')
+if (galleryButton) {
+  await act(async () => {
+    galleryButton.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
+  })
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 40))
+  })
+  const gallery = host.innerHTML
+  check('example gallery opens with entries', gallery.includes('示例库') && gallery.includes('基础链路'))
+  await act(async () => {
+    dom.window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  })
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  })
+} else {
+  check('example gallery opens with entries', false, 'no gallery button')
+}
 // ---- output node exposes its artifact directory
 const outputNode = host.querySelector('[data-node-id="n3"]')
 if (outputNode) {

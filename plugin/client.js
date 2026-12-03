@@ -549,6 +549,7 @@ window.__ModuleLoader__.load({
       const [modal, setModal] = useState(null)
       const [sessionView, setSessionView] = useState(null)
       const [subRunView, setSubRunView] = useState(null)
+      const [exampleOpen, setExampleOpen] = useState(false)
       const [run, setRun] = useState(null)
       const [error, setError] = useState('')
       const [notice, setNotice] = useState('')
@@ -955,154 +956,6 @@ window.__ModuleLoader__.load({
         }
       }, [refresh, workflow])
 
-      const seedExample = useCallback(async () => {
-        try {
-          const ensureAgent = async (name, doc) => {
-            const existing = (catalog ? catalog.agents : []).find((agent) => agent.name === name)
-            if (existing) return existing
-            try {
-              return await api('POST', '/agents', { ...doc, name })
-            } catch (err) {
-              const state = await api('GET', '/state')
-              const fallback = state.agents.find((agent) => agent.name === name)
-              if (fallback) return fallback
-              throw err
-            }
-          }
-          const agentA = await ensureAgent('侦察员', {
-            goal: '根据给定目标产出攻击面清单:子域、端口、可访问端点。',
-            systemPrompt: '你是一名 Web 安全侦察专家。只写事实与可执行的下一步,标注不确定项。',
-            inputs: [{ name: 'target', type: 'text', required: true, description: '目标' }],
-            outputs: [{ name: 'text', type: 'text', description: '攻击面清单' }],
-          })
-          const agentB = await ensureAgent('验证员', {
-            goal: '对上游线索做去伪存真,给出可复现的验证步骤与风险结论。',
-            systemPrompt: '你是一名漏洞验证工程师。拒绝臆测,只输出可复现步骤与证据要求。',
-            inputs: [{ name: 'target', type: 'text', required: true }, { name: 'prior', type: 'text', required: false }],
-            outputs: [{ name: 'text', type: 'text' }],
-          })
-          const inputNode = emptyNode('input', { name: '范围', position: { x: 60, y: 180 }, fields: [{ name: 'target', type: 'text', required: true }] })
-          const nodeA = emptyNode('agent', { name: agentA.name, ref: agentA.id, position: { x: 360, y: 140 } })
-          const cond = emptyNode('condition', { name: '有高危?', position: { x: 660, y: 160 }, test: { kind: 'contains', value: '高危' } })
-          const nodeB = emptyNode('agent', { name: agentB.name, ref: agentB.id, position: { x: 940, y: 140 } })
-          const out = emptyNode('output', { name: '报告', position: { x: 1240, y: 170 }, fields: [{ name: 'text', type: 'text' }] })
-          const workflowDoc = {
-            name: '示例:Web 侦察闭环',
-            description: '输入范围 → 侦察 → 高危判断 → 验证 → 报告',
-            nodes: [inputNode, nodeA, cond, nodeB, out],
-            edges: [
-              { id: uid('edge'), from: { node: inputNode.id, port: 'target' }, to: { node: nodeA.id, port: 'target' }, condition: null },
-              { id: uid('edge'), from: { node: nodeA.id, port: 'text' }, to: { node: cond.id, port: 'in' }, condition: null },
-              { id: uid('edge'), from: { node: cond.id, port: 'pass' }, to: { node: nodeB.id, port: 'prior' }, condition: null },
-              { id: uid('edge'), from: { node: nodeB.id, port: 'text' }, to: { node: out.id, port: 'text' }, condition: null },
-            ],
-          }
-          const saved = await api('POST', '/workflows', workflowDoc)
-          const state = await refresh()
-          setCatalog(state)
-          setWorkflow(clone(saved))
-          setView({ x: 40, y: 40, zoom: 0.75 })
-          history.current = []
-        } catch (err) {
-          setError(`生成示例失败: ${err.message}`)
-        }
-      }, [catalog, refresh])
-
-      const seedJuryExample = useCallback(async () => {
-        try {
-          const ensureAgent = async (name, doc) => {
-            const existing = (catalog ? catalog.agents : []).find((agent) => agent.name === name)
-            if (existing) return existing
-            try {
-              return await api('POST', '/agents', { ...doc, name })
-            } catch (err) {
-              const state = await api('GET', '/state')
-              const fallback = state.agents.find((agent) => agent.name === name)
-              if (fallback) return fallback
-              throw err
-            }
-          }
-          const judge = await ensureAgent('首席评审', {
-            goal: '作为评审团首席,综合其他评审的意见给出最终结论。',
-            systemPrompt: '你是评审团首席。先概括分歧,再给出明确结论:通过 / 不通过 / 需要补充,并列出关键理由。',
-            inputs: [{ name: 'topic', type: 'text', required: true }],
-            outputs: [{ name: 'text', type: 'text' }],
-          })
-          const tech = await ensureAgent('技术评审', {
-            goal: '从技术风险角度评审议题,给出你的投票。',
-            systemPrompt: '你是技术评审。关注实现风险、可维护性与安全性,给出清晰投票与理由。',
-            inputs: [{ name: 'topic', type: 'text', required: true }],
-            outputs: [{ name: 'text', type: 'text' }],
-          })
-          const biz = await ensureAgent('业务评审', {
-            goal: '从业务价值与合规角度评审议题,给出你的投票。',
-            systemPrompt: '你是业务评审。关注用户价值、合规与成本,给出清晰投票与理由。',
-            inputs: [{ name: 'topic', type: 'text', required: true }],
-            outputs: [{ name: 'text', type: 'text' }],
-          })
-          const inputNode = emptyNode('input', {
-            name: '评审主题',
-            position: { x: 60, y: 260 },
-            fields: [{ name: 'topic', type: 'text', required: true }],
-          })
-          const judgeNode = emptyNode('agent', { name: '首席评审', ref: judge.id, position: { x: 380, y: 60 } })
-          const techNode = emptyNode('agent', { name: '技术评审', ref: tech.id, position: { x: 380, y: 280 } })
-          const bizNode = emptyNode('agent', { name: '业务评审', ref: biz.id, position: { x: 380, y: 500 } })
-          const outNode = emptyNode('output', {
-            name: '评审结论',
-            position: { x: 780, y: 260 },
-            fields: [{ name: 'text', type: 'text' }],
-          })
-          const dataEdge = (from, to) => ({
-            id: uid('edge'),
-            from: { node: from, port: 'topic' },
-            to: { node: to, port: 'topic' },
-            kind: 'data',
-            condition: null,
-            fork: false,
-          })
-          const interactionEdge = (from, to) => ({
-            id: uid('edge'),
-            from: { node: from, port: '' },
-            to: { node: to, port: '' },
-            kind: 'interaction',
-            condition: null,
-            fork: false,
-            rounds: 2,
-            judge: judgeNode.id,
-          })
-          const doc = {
-            name: '示例:评审团投票',
-            description: '三个评审通过交互边组成评审团:两轮互相看到意见,首席给出最终结论',
-            nodes: [inputNode, judgeNode, techNode, bizNode, outNode],
-            edges: [
-              dataEdge(inputNode.id, judgeNode.id),
-              dataEdge(inputNode.id, techNode.id),
-              dataEdge(inputNode.id, bizNode.id),
-              interactionEdge(judgeNode.id, techNode.id),
-              interactionEdge(techNode.id, bizNode.id),
-              {
-                id: uid('edge'),
-                from: { node: judgeNode.id, port: 'text' },
-                to: { node: outNode.id, port: 'text' },
-                kind: 'data',
-                condition: null,
-                fork: false,
-              },
-            ],
-          }
-          const saved = await api('POST', '/workflows', doc)
-          const state = await refresh()
-          setCatalog(state)
-          setWorkflow(clone(saved))
-          setView({ x: 40, y: 40, zoom: 0.8 })
-          history.current = []
-          flash('已生成评审团示例,点「运行」输入主题试试')
-        } catch (err) {
-          setError(`生成评审团示例失败: ${err.message}`)
-        }
-      }, [catalog, refresh, flash])
-
       const saveDefinition = useCallback(async (kind, doc) => {
         const collection = kind === 'agent' ? 'agents' : 'teams'
         const exists = catalog ? catalog[collection].some((item) => item.id === doc.id) : false
@@ -1173,8 +1026,7 @@ window.__ModuleLoader__.load({
             onNewTeam: () => setModal({ type: 'team', draft: null }),
             onEditAgent: (id) => setModal({ type: 'agent', id }),
             onEditTeam: (id) => setModal({ type: 'team', id }),
-            onExample: seedExample,
-            onJuryExample: seedJuryExample,
+            onOpenExamples: () => setExampleOpen(true),
           }),
           h(
             'div',
@@ -1218,8 +1070,7 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'nr-empty' }, '工作流是一张图:输入 → agent / team → 条件分支 → 输出。先建一个空图,或直接生成示例。'),
                   h('div', { style: { display: 'flex', gap: 8, justifyContent: 'center', marginTop: 12 } },
                     h(Btn, { variant: 'primary', onClick: createWorkflow }, '新建工作流'),
-                    h(Btn, { onClick: seedExample }, '生成示例'),
-                    h(Btn, { onClick: seedJuryExample }, '生成评审团示例')))),
+                    h(Btn, { onClick: () => setExampleOpen(true) }, '打开示例库')))),
             run ? h(RunBar, {
               run,
               tab: bottomTab,
@@ -1347,6 +1198,25 @@ window.__ModuleLoader__.load({
             onOpenSession: (node) => setSessionView({ title: node.name || node.id, sessions: node.sessions || [] }),
           })
           : null,
+        exampleOpen
+          ? h(ExampleGallery, {
+            onClose: () => setExampleOpen(false),
+            onCreated: async (workflow) => {
+              setExampleOpen(false)
+              if (running) {
+                flash('运行中,结束后再生成示例')
+                return
+              }
+              const state = await refresh()
+              if (state) setCatalog(state)
+              setWorkflow(clone(workflow))
+              setSelection({ nodes: [], edge: null })
+              setView({ x: 40, y: 40, zoom: 0.8 })
+              history.current = []
+              flash(`已生成示例:${workflow.name}`)
+            },
+          })
+          : null,
       )
     }
 
@@ -1457,8 +1327,7 @@ window.__ModuleLoader__.load({
             h('div', null, '拖端口画线,Delete 删除选中'),
             h('div', null, 'Ctrl+Z 撤销,双击节点看定义'),
             workflow ? h('div', { style: { marginTop: 6 } }, `${workflow.nodes.length} 节点 / ${workflow.edges.length} 条边`) : null),
-          h('div', { style: { marginTop: 6 } }, h(Btn, { variant: 'ghost', onClick: props.onExample, disabled: running }, '生成示例工作流')),
-          h('div', { style: { marginTop: 4 } }, h(Btn, { variant: 'ghost', onClick: props.onJuryExample, disabled: running }, '生成评审团示例')),
+          h('div', { style: { marginTop: 6 } }, h(Btn, { variant: 'ghost', onClick: props.onOpenExamples }, '打开示例库')),
         ),
       )
     }
@@ -2608,6 +2477,52 @@ window.__ModuleLoader__.load({
                 ? h('span', { className: 'nr-item-actions' },
                   h(Btn, { variant: 'ghost', onClick: () => props.onOpenSession(node) }, `会话 ${node.sessions.length}`))
                 : null))),
+      )
+    }
+
+    function ExampleGallery(props) {
+      const [items, setItems] = useState(null)
+      const [busy, setBusy] = useState('')
+      const [error, setError] = useState('')
+      useEffect(() => {
+        let cancelled = false
+        api('GET', '/examples')
+          .then((data) => { if (!cancelled) setItems(data.examples || []) })
+          .catch((err) => { if (!cancelled) setError(err.message) })
+        return () => { cancelled = true }
+      }, [])
+      const create = async (id) => {
+        setBusy(id)
+        setError('')
+        try {
+          const result = await api('POST', `/examples/${encodeURIComponent(id)}`, {})
+          props.onCreated(result.workflow)
+        } catch (err) {
+          setError(err.message)
+        } finally {
+          setBusy('')
+        }
+      }
+      return h(Modal, { title: '示例库', onClose: props.onClose, wide: true },
+        error ? h('div', { className: 'nr-banner' }, error) : null,
+        h('div', { className: 'nr-mini' }, '每个示例会创建自己的工作流(以及需要的 agent / team);重复生成会复用已有定义。'),
+        items === null
+          ? h('div', { className: 'nr-empty' }, '加载中…')
+          : h('div', { className: 'nr-list' },
+            items.map((item) =>
+              h('div', { key: item.id, className: 'nr-item' },
+                h('div', { style: { flex: 1, minWidth: 0 } },
+                  h('div', { className: 'nr-item-name' }, item.name),
+                  h('div', { className: 'nr-mini' }, item.description),
+                  (item.features || []).length
+                    ? h('div', { style: { display: 'flex', gap: 4, marginTop: 4, flexWrap: 'wrap' } },
+                      item.features.map((feature) => h('span', { key: feature, className: 'nr-chip' }, feature)))
+                    : null),
+                h(Btn, {
+                  variant: 'primary',
+                  disabled: Boolean(busy),
+                  onClick: () => create(item.id),
+                }, busy === item.id ? '生成中…' : '生成')))),
       )
     }
 

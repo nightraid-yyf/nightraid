@@ -82,6 +82,15 @@ export function registerApi(ctx, { ops }) {
     if (segments[0] === 'uploads' && method === 'POST') {
       return { status: 200, body: await saveUpload(ops, body || {}) }
     }
+    if (segments[0] === 'examples') {
+      if (segments.length === 1 && method === 'GET') {
+        return { status: 200, body: { examples: ops.examples() } }
+      }
+      if (segments.length === 2 && method === 'POST') {
+        return { status: 200, body: await ops.createExample(segments[1]) }
+      }
+      throw httpError(404, '未知的 examples 路由')
+    }
     if (segments[0] === 'listing' && method === 'GET') {
       return { status: 200, body: await inspectDirectory(search.get('path') || '') }
     }

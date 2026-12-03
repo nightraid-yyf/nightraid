@@ -62,10 +62,15 @@ Nightriad 的长期目标是"给定攻击范围,自主完成侦察 → 探测 �
 - **输出落盘**:输出节点可指定目录,文本 → `.md`、JSON/数组 → `.json`、数值 → `.txt`、图片/文件 → 复制;
   支持"每次运行一个子目录"或"固定文件名"。
 
+**示例库**
+
+面板里的「示例库」为每个功能准备了一个可运行案例(基础链路、条件分支、目录拆分、图片输入、
+Team、工作流复用为 Team、消息转交、评审团、输出落盘),一键生成且幂等。
+
 **让 agent 自己建图**
 
 插件注册了工具 `nightriad_orchestrator`,与画布共用同一套操作,支持
-`list / get / create / update / delete / duplicate / validate / run / status / cancel / models / export_team`。
+`list / get / create / update / delete / duplicate / validate / run / status / cancel / models / export_team / examples / create_example`。
 
 **在会话里直接运行**
 

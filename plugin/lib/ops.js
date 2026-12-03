@@ -7,6 +7,7 @@
  */
 import { createId, normalizeAgent, normalizeTeam, normalizeWorkflow, slugify } from './model.js'
 import { validateWorkflow } from './graph.js'
+import { createExample, listExamples } from './examples.js'
 
 const KIND_TO_COLLECTION = { agent: 'agents', team: 'teams', workflow: 'workflows' }
 
@@ -194,7 +195,25 @@ export function createOperations({ store, engine }) {
     return { providers, models, defaults: engine.defaultSelection() }
   }
 
-  return { state, list, get, save, remove, duplicateWorkflow, teamFromWorkflow, validate, run, runStatus, catalog, listRuns: engine.listRuns, cancel: engine.cancelRun, dataDir: store.root }
+  const api = {
+    state,
+    list,
+    get,
+    save,
+    remove,
+    duplicateWorkflow,
+    teamFromWorkflow,
+    validate,
+    run,
+    runStatus,
+    catalog,
+    examples: listExamples,
+    createExample: (id) => createExample(api, { dataDir: store.root }, id),
+    listRuns: engine.listRuns,
+    cancel: engine.cancelRun,
+    dataDir: store.root,
+  }
+  return api
 }
 
 function fail(message, status, errors) {
