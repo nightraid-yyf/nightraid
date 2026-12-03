@@ -173,7 +173,15 @@ const plugin = factory((name) => {
 })
 
 const registrations = new Map()
+const scopeStub = {
+  sessions: { scope: () => undefined },
+  conversation: { input: { for: () => ({ setDraft() {}, focus() {} }) } },
+}
 const ctx = {
+  inject(dependencies, callback) {
+    callback({ ...scopeStub, slots: ctx.slots })
+    return () => {}
+  },
   slots: {
     inject(key, callback) {
       callback()
@@ -203,6 +211,10 @@ check('no footer/overlay registrations remain',
 // Capture the components per slot.
 const bySlot = new Map()
 const ctx2 = {
+  inject(dependencies, callback) {
+    callback({ ...scopeStub, slots: ctx2.slots })
+    return () => {}
+  },
   slots: {
     inject(key, callback) {
       callback()
