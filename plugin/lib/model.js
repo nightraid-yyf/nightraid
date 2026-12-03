@@ -165,7 +165,14 @@ export function emptyNode(type, patch = {}) {
     case 'input':
       return { ...base, name: '输入', fields: [{ name: 'text', type: 'text', required: false, description: '' }], ...patch }
     case 'output':
-      return { ...base, name: '输出', fields: [{ name: 'text', type: 'text', description: '' }], ...patch }
+      return {
+        ...base,
+        name: '输出',
+        fields: [{ name: 'text', type: 'text', description: '' }],
+        targetDir: '',
+        naming: 'run',
+        ...patch,
+      }
     case 'agent':
       return { ...base, name: '', ref: '', overrides: { goal: '', systemPrompt: '', outputFormat: '' } , ...patch }
     case 'team':
@@ -240,6 +247,10 @@ export function normalizeNode(raw, errors) {
   if (type === 'input' || type === 'output') {
     node.fields = normalizePorts(src.fields, 'fields', list, { allowEmpty: false, fallback: [{ name: 'text', type: 'text' }] })
     if (type === 'input') node.fields = node.fields.map((f) => ({ ...f, required: Boolean(f.required) }))
+    if (type === 'output') {
+      node.targetDir = str(src.targetDir, '').trim()
+      node.naming = src.naming === 'fixed' ? 'fixed' : 'run'
+    }
   } else if (type === 'agent' || type === 'team') {
     node.ref = str(src.ref, '').trim()
     const overrides = isObject(src.overrides) ? src.overrides : {}

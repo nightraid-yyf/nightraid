@@ -344,6 +344,59 @@ async function main() {
     badState.status === 'failed' && String(badState.nodes.in1.error || '').includes('不存在'),
     badState.nodes.in1 && badState.nodes.in1.error)
 
+  // ---- H. output nodes write artifacts to a chosen directory
+  const outDir = path.join(process.cwd(), `.nightriad-out-test-${suffix}`)
+  cleanupPaths.push(outDir)
+
+  const writerFlow = await create('workflow', {
+    id: `test-out-${suffix}`,
+    name: `输出落盘 ${suffix}`,
+    nodes: [
+      { id: 'in1', type: 'input', name: '输入', position: { x: 0, y: 0 }, fields: [{ name: 'target', type: 'text', required: true }] },
+      { id: 'out1', type: 'output', name: '报告', position: { x: 320, y: 0 }, fields: [{ name: 'report', type: 'text' }], targetDir: outDir, naming: 'fixed' },
+    ],
+    edges: [{ id: 'e1', from: { node: 'in1', port: 'target' }, to: { node: 'out1', port: 'report' } }],
+  })
+  const writerRun = await call('POST', `/workflows/${encodeURIComponent(writerFlow.id)}/run`, { inputs: { target: 'artifact body' } })
+  let writerState = writerRun
+  for (let i = 0; i < 20 && writerState.status === 'running'; i += 1) {
+    await delay(250)
+    writerState = await call('GET', `/runs/${encodeURIComponent(writerRun.id)}`)
+  }
+  const fixedFile = path.join(outDir, 'report.md')
+  check('fixed naming writes the artifact', writerState.status === 'succeeded' && fs.existsSync(fixedFile))
+  check('artifact keeps the output text', fs.existsSync(fixedFile) && fs.readFileSync(fixedFile, 'utf8').includes('artifact body'))
+  check('run records the written file', Boolean((writerState.files || []).some((file) => file.path === fixedFile)))
+
+  const runFolderFlow = JSON.parse(JSON.stringify(writerFlow))
+  delete runFolderFlow.id
+  runFolderFlow.name = `输出子目录 ${suffix}`
+  runFolderFlow.nodes[1].naming = 'run'
+  const perRunFlow = await create('workflow', runFolderFlow)
+  const perRun = await call('POST', `/workflows/${encodeURIComponent(perRunFlow.id)}/run`, { inputs: { target: 'per-run body' } })
+  let perRunState = perRun
+  for (let i = 0; i < 20 && perRunState.status === 'running'; i += 1) {
+    await delay(250)
+    perRunState = await call('GET', `/runs/${encodeURIComponent(perRun.id)}`)
+  }
+  const perRunFile = path.join(outDir, perRun.id, 'report.md')
+  check('run naming writes into a per-run folder', fs.existsSync(perRunFile), perRunFile)
+
+  // A relative target directory is reported, not silently ignored.
+  const relativeFlow = JSON.parse(JSON.stringify(writerFlow))
+  delete relativeFlow.id
+  relativeFlow.name = `相对输出目录 ${suffix}`
+  relativeFlow.nodes[1].targetDir = 'relative-out'
+  const relativeSaved = await create('workflow', relativeFlow)
+  const relativeRun = await call('POST', `/workflows/${encodeURIComponent(relativeSaved.id)}/run`, { inputs: { target: 'x' } })
+  let relativeState = relativeRun
+  for (let i = 0; i < 20 && relativeState.status === 'running'; i += 1) {
+    await delay(250)
+    relativeState = await call('GET', `/runs/${encodeURIComponent(relativeRun.id)}`)
+  }
+  check('relative output dir is rejected with a reason',
+    (relativeState.log || []).some((entry) => entry.level === 'error' && String(entry.message).includes('绝对路径')))
+
   const failed = results.filter((r) => !r.ok)
   console.log(`\n${results.length - failed.length}/${results.length} checks passed`)
   return failed.length === 0

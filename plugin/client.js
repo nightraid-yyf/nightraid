@@ -185,7 +185,7 @@ window.__ModuleLoader__.load({
       const base = { id: uid(type), type, name: '', position: { x: 0, y: 0 } }
       let node
       if (type === 'input') node = { ...base, name: '输入', fields: [{ name: 'text', type: 'text', required: false }] }
-      else if (type === 'output') node = { ...base, name: '输出', fields: [{ name: 'text', type: 'text' }] }
+      else if (type === 'output') node = { ...base, name: '输出', fields: [{ name: 'text', type: 'text' }], targetDir: '', naming: 'run' }
       else if (type === 'agent') node = { ...base, name: 'Agent', ref: '', overrides: { goal: '', systemPrompt: '', outputFormat: '' } }
       else if (type === 'team') node = { ...base, name: 'Team', ref: '', overrides: { goal: '' } }
       else node = { ...base, name: '条件', test: { kind: 'contains', value: '' } }
@@ -1540,7 +1540,7 @@ window.__ModuleLoader__.load({
         node.type === 'agent' ? (agent ? agent.name : '未绑定 agent,请在右侧选择')
           : node.type === 'team' ? (team ? `${team.name} · ${PATTERN_LABEL[team.pattern] || team.pattern}` : '未绑定 team,请在右侧选择')
             : node.type === 'condition' ? describeCondition(node.test)
-              : `${(node.fields || []).length} 个字段`
+              : node.targetDir ? `→ ${node.targetDir}` : `${(node.fields || []).length} 个字段`
       const statusText = runState && runState.status && runState.status !== 'pending'
         ? `${statusLabel(runState.status)}${runState.error ? ' · ' + runState.error.slice(0, 36) : ''}`
         : subtitle
@@ -1707,6 +1707,25 @@ window.__ModuleLoader__.load({
               onChange: (fields) => props.onUpdate({ fields }),
             }))
           : null,
+        node.type === 'output'
+          ? h(React.Fragment, null,
+            h(Field, { label: '输出目录(绝对路径,留空则不落盘)' },
+              h(TextInput, {
+                value: node.targetDir || '',
+                placeholder: '例如 D:\\reports 或 /home/me/out',
+                onChange: (e) => props.onUpdate({ targetDir: e.target.value }),
+              })),
+            h(Field, { label: '命名方式' },
+              h(Select, {
+                value: node.naming || 'run',
+                options: [
+                  { value: 'run', label: '每次运行一个子目录' },
+                  { value: 'fixed', label: '固定文件名(覆盖写)' },
+                ],
+                onChange: (e) => props.onUpdate({ naming: e.target.value }),
+              })),
+            h('div', { className: 'nr-mini' }, '文本 → .md,JSON → .json,图片/文件 → 复制原文件,目录 → 清单 .md'))
+          : null,
         runState && runState.status !== 'pending'
           ? h('div', null,
             h('div', { className: 'nr-hr' }),
@@ -1730,6 +1749,11 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'nr-mini' }, `输出 ${name}`),
                     h(MediaValue, { value }))
                   : null)
+              : null,
+            runState.files && runState.files.length > 0
+              ? h('div', { style: { marginTop: 6 } },
+                h('div', { className: 'nr-sec' }, '已写出文件'),
+                runState.files.map((file, index) => h('div', { key: index, className: 'nr-mono' }, file.path)))
               : null)
           : null,
         h('div', { className: 'nr-hr' }),
@@ -1838,6 +1862,11 @@ window.__ModuleLoader__.load({
           : null,
         tab === 'outputs'
           ? h('div', { className: 'nr-scroll', style: { maxHeight: 200, margin: '0 12px 8px' } },
+            run.files && run.files.length > 0
+              ? h('div', { style: { marginBottom: 8 } },
+                h('div', { className: 'nr-sec' }, `已写出 ${run.files.length} 个文件`),
+                run.files.map((file, index) => h('div', { key: index, className: 'nr-mono' }, `${file.field}: ${file.path}`)))
+              : null,
             h('div', { className: 'nr-mono' }, JSON.stringify(run.outputs || {}, null, 2)))
           : null,
       )

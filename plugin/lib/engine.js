@@ -254,6 +254,7 @@ export function createEngine({ store, settings, ctx }) {
     else run.status = Object.values(run.nodes).some((n) => n.status === 'failed') ? 'failed' : 'succeeded'
     run.endedAt = Date.now()
     collectOutputs(run, workflow)
+    writeOutputArtifacts(run, workflow)
     pushLog(run, null, run.status === 'succeeded' ? 'info' : 'error', `运行结束: ${run.status}`)
     finalize(run)
   }
@@ -797,6 +798,77 @@ export function createEngine({ store, settings, ctx }) {
     }
   }
 
+  /**
+   * Write every output node that names a target directory into real files.
+   * `naming: 'run'` gives each run its own folder; `naming: 'fixed'` writes the
+   * same names every time.
+   */
+  function writeOutputArtifacts(run, workflow) {
+    const written = []
+    for (const node of workflow.nodes) {
+      if (node.type !== 'output') continue
+      const targetDir = String(node.targetDir || '').trim()
+      if (!targetDir) continue
+      const state = run.nodes[node.id]
+      if (!state || state.status !== 'done') continue
+      if (!path.isAbsolute(targetDir)) {
+        pushLog(run, node.id, 'error', `输出目录必须是绝对路径: ${targetDir}`)
+        continue
+      }
+      const baseDir = node.naming === 'fixed' ? targetDir : path.join(targetDir, run.id)
+      try {
+        fs.mkdirSync(baseDir, { recursive: true })
+      } catch (error) {
+        pushLog(run, node.id, 'error', `创建输出目录失败: ${error.message}`)
+        continue
+      }
+      const files = []
+      for (const field of node.fields || []) {
+        const value = state.outputs ? state.outputs[field.name] : undefined
+        if (value === undefined || value === null || value === '') continue
+        const name = safeFileName(field.name)
+        try {
+          if (isMedia(value)) {
+            if (value.kind === 'dir') {
+              const file = path.join(baseDir, `${name}.manifest.md`)
+              const scan = scanDirectory(value.path || '')
+              const body = [
+                `# ${value.name || name}`,
+                '',
+                `来源: ${value.path || ''}`,
+                `文件数: ${scan.files.length}${scan.truncated ? '(已截断)' : ''}`,
+                '',
+                ...scan.files.map((entry) => `- ${entry.rel} (${formatBytes(entry.bytes)})`),
+              ].join('\n')
+              fs.writeFileSync(file, body, 'utf8')
+              files.push({ field: field.name, path: file, kind: 'dir-manifest' })
+            } else {
+              const source = value.path
+              const extension = path.extname(source || '') || (value.kind === 'image' ? '.png' : '')
+              const file = path.join(baseDir, `${name}${extension}`)
+              fs.copyFileSync(source, file)
+              files.push({ field: field.name, path: file, kind: value.kind })
+            }
+          } else {
+            const asJson = field.type === 'json' || typeof value === 'object'
+            const file = path.join(baseDir, `${name}${asJson ? '.json' : '.md'}`)
+            const body = asJson
+              ? JSON.stringify(typeof value === 'string' ? tryParseJson(value) : value, null, 2)
+              : String(value)
+            fs.writeFileSync(file, body, 'utf8')
+            files.push({ field: field.name, path: file, kind: asJson ? 'json' : 'text' })
+          }
+        } catch (error) {
+          pushLog(run, node.id, 'error', `写入输出「${field.name}」失败: ${error.message}`)
+        }
+      }
+      state.files = files
+      for (const file of files) written.push({ node: node.id, nodeName: node.name || node.id, ...file })
+      if (files.length) pushLog(run, node.id, 'info', `已写出 ${files.length} 个文件到 ${baseDir}`)
+    }
+    run.files = written
+  }
+
   function finalize(run) {
     if (finalized.has(run.id)) return
     finalized.add(run.id)
@@ -825,6 +897,7 @@ export function createEngine({ store, settings, ctx }) {
       edges: cloneJson(run.edges),
       log: cloneJson(run.log),
       usage: cloneJson(run.usage),
+      files: cloneJson(run.files || []),
     }
   }
 
@@ -994,6 +1067,22 @@ function formatBytes(bytes) {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+}
+
+function safeFileName(name) {
+  const text = String(name || 'output')
+    .replace(/[\\/:*?"<>|]+/g, '_')
+    .replace(/^\.+/, '')
+    .trim()
+  return text.slice(0, 80) || 'output'
+}
+
+function tryParseJson(text) {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return text
+  }
 }
 
 function describeAttachment(block) {

@@ -60,7 +60,7 @@ const state = {
       nodes: [
         { id: 'n1', type: 'input', name: '范围', position: { x: 20, y: 40 }, fields: [{ name: 'target', type: 'text', required: true }, { name: 'shot', type: 'image', required: false }, { name: 'folder', type: 'dir', required: false }] },
         { id: 'n2', type: 'agent', name: '侦察员', position: { x: 320, y: 40 }, ref: 'recon', overrides: { goal: '', systemPrompt: '', outputFormat: '' } },
-        { id: 'n3', type: 'output', name: '报告', position: { x: 640, y: 40 }, fields: [{ name: 'text', type: 'text' }] },
+        { id: 'n3', type: 'output', name: '报告', position: { x: 640, y: 40 }, fields: [{ name: 'text', type: 'text' }], targetDir: 'C:/tmp/out', naming: 'run' },
       ],
       edges: [
         { id: 'e1', from: { node: 'n1', port: 'target' }, to: { node: 'n2', port: 'target' }, condition: null },
@@ -300,6 +300,23 @@ if (runButton) {
 } else {
   check('run dialog opens for the workflow', false, 'no run button')
   check('image input renders a file picker', false, 'no run button')
+}
+
+// ---- output node exposes its artifact directory
+const outputNode = host.querySelector('[data-node-id="n3"]')
+if (outputNode) {
+  await act(async () => {
+    outputNode.dispatchEvent(new dom.window.MouseEvent('pointerdown', { bubbles: true, button: 0 }))
+  })
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 30))
+  })
+  const inspector = host.innerHTML
+  check('output node inspector offers a target directory', inspector.includes('输出目录'))
+  check('output node inspector offers a naming mode', inspector.includes('命名方式'))
+} else {
+  check('output node inspector offers a target directory', false, 'output node not found')
+  check('output node inspector offers a naming mode', false, 'output node not found')
 }
 
 const failed = results.filter((result) => !result.ok)
