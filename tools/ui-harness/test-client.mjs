@@ -229,6 +229,7 @@ check('palette lists agent definition', html.includes('定义库'))
 check('workflow inspector offers team export', html.includes('另存为 Team'))
 check('palette offers the jury example', html.includes('生成评审团示例'))
 check('agent node exposes an interaction handle', Boolean(host.querySelector('[data-interaction-handle]')))
+check('agent node exposes a message handle', Boolean(host.querySelector('[data-message-handle]')))
 
 const editButtons = Array.from(host.querySelectorAll('button')).filter((button) => button.textContent === '✎')
 if (editButtons.length > 0) {

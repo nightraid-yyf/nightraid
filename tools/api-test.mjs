@@ -692,6 +692,98 @@ async function main() {
       && Boolean(councilState.outputs && councilState.outputs.text),
     councilState.nodes.out1 && councilState.nodes.out1.status)
 
+  // ---- M. message channels between nodes
+  const relayer = await create('agent', {
+    name: `情报员-${suffix}`,
+    goal: '只输出一句话:目标已确认存在高风险接口。',
+    systemPrompt: '一句话回答。',
+    inputs: [{ name: 'topic', type: 'text', required: true }],
+    outputs: [{ name: 'text', type: 'text' }],
+  })
+  const receiver = await create('agent', {
+    name: `处置员-${suffix}`,
+    goal: '复述你收到的消息,不要添加新内容。',
+    systemPrompt: '只复述收到的消息。',
+    inputs: [{ name: 'topic', type: 'text', required: false }],
+    outputs: [{ name: 'text', type: 'text' }],
+  })
+  const messageFlow = await create('workflow', {
+    id: `test-message-${suffix}`,
+    name: `消息通道 ${suffix}`,
+    nodes: [
+      { id: 'in1', type: 'input', name: '输入', position: { x: 0, y: 0 }, fields: [{ name: 'topic', type: 'text', required: true }] },
+      { id: 'a1', type: 'agent', name: '情报员', position: { x: 300, y: 0 }, ref: relayer.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } },
+      { id: 'b1', type: 'agent', name: '处置员', position: { x: 620, y: 0 }, ref: receiver.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } },
+    ],
+    edges: [
+      { id: 'e1', from: { node: 'in1', port: 'topic' }, to: { node: 'a1', port: 'topic' } },
+      { id: 'e2', from: { node: 'a1', port: '' }, to: { node: 'b1', port: '' }, kind: 'message', deliver: 'output' },
+    ],
+  })
+  const messageRun = await call('POST', `/workflows/${encodeURIComponent(messageFlow.id)}/run`, { inputs: { topic: '目标站点' } })
+  let messageState = messageRun
+  for (let i = 0; i < 90 && messageState.status === 'running'; i += 1) {
+    await delay(400)
+    messageState = await call('GET', `/runs/${encodeURIComponent(messageRun.id)}`)
+  }
+  const senderState = messageState.nodes.a1 || {}
+  const targetState = messageState.nodes.b1 || {}
+  check('message channel run succeeds', messageState.status === 'succeeded', messageState.status)
+  check('sender records what it handed over',
+    Array.isArray(senderState.sent) && senderState.sent.length === 1,
+    JSON.stringify(senderState.sent && senderState.sent.length))
+  check('receiver records the delivered message',
+    Array.isArray(targetState.received) && targetState.received.length === 1,
+    JSON.stringify(targetState.received && targetState.received.length))
+  const targetSession = (targetState.sessions && targetState.sessions[0]) || null
+  check('message text reaches the receiver prompt',
+    Boolean(targetSession && String(targetSession.user).includes('高风险接口')),
+    targetSession ? 'ok' : 'missing')
+
+  // Explicit hand-over: the sender decides what the receiver gets.
+  const sender2 = await create('agent', {
+    name: `转交员-${suffix}`,
+    goal: '按指令输出一行转交块。',
+    systemPrompt: '严格遵守指令,只输出要求的那一行。',
+    inputs: [{ name: 'topic', type: 'text', required: true }],
+    outputs: [{ name: 'text', type: 'text' }],
+  })
+  const receiver2 = await create('agent', {
+    name: `接收员-${suffix}`,
+    goal: '复述收到的消息。',
+    systemPrompt: '只复述收到的消息。',
+    inputs: [{ name: 'topic', type: 'text', required: false }],
+    outputs: [{ name: 'text', type: 'text' }],
+  })
+  const requestFlow = await create('workflow', {
+    id: `test-request-${suffix}`,
+    name: `显式转交 ${suffix}`,
+    nodes: [
+      { id: 'in1', type: 'input', name: '输入', position: { x: 0, y: 0 }, fields: [{ name: 'topic', type: 'text', required: true }] },
+      { id: 'a1', type: 'agent', name: '转交员', position: { x: 300, y: 0 }, ref: sender2.id, overrides: { goal: '请只输出这一行,不要任何解释:<nightriad:send to="接收员">机密线索:端口 8080</nightriad:send>', systemPrompt: '', outputFormat: '' } },
+      { id: 'b1', type: 'agent', name: '接收员', position: { x: 620, y: 0 }, ref: receiver2.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } },
+    ],
+    edges: [
+      { id: 'e1', from: { node: 'in1', port: 'topic' }, to: { node: 'a1', port: 'topic' } },
+      { id: 'e2', from: { node: 'a1', port: '' }, to: { node: 'b1', port: '' }, kind: 'message', deliver: 'request' },
+    ],
+  })
+  const requestRun = await call('POST', `/workflows/${encodeURIComponent(requestFlow.id)}/run`, { inputs: { topic: '继续' } })
+  let requestState = requestRun
+  for (let i = 0; i < 90 && requestState.status === 'running'; i += 1) {
+    await delay(400)
+    requestState = await call('GET', `/runs/${encodeURIComponent(requestRun.id)}`)
+  }
+  const requestReceiver = requestState.nodes.b1 || {}
+  const delivered = (requestReceiver.received && requestReceiver.received[0]) || null
+  check('explicit hand-over reaches the target',
+    Boolean(delivered && String(delivered.content).includes('8080')),
+    delivered ? String(delivered.content).slice(0, 60) : 'missing')
+  const senderText = requestState.nodes.a1 && requestState.nodes.a1.outputs ? String(requestState.nodes.a1.outputs.text || '') : ''
+  check('send blocks are stripped from the sender output',
+    !senderText.includes('nightriad:send'),
+    senderText.slice(0, 60))
+
   const failed = results.filter((r) => !r.ok)
   console.log(`\n${results.length - failed.length}/${results.length} checks passed`)
   return failed.length === 0

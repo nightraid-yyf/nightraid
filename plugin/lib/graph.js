@@ -65,6 +65,14 @@ export function validateWorkflow(workflow, resolveAgent, resolveTeam, options = 
       if (edge.from.node === edge.to.node) errors.push(`交互边 ${edge.id}: 不允许自连`)
       continue
     }
+    if (edge.kind === 'message') {
+      const agentLike = (node) => node.type === 'agent' || node.type === 'team'
+      if (!agentLike(fromNode) || !agentLike(toNode)) {
+        errors.push(`消息边 ${edge.id}: 只能连接 agent 或 team 节点`)
+      }
+      if (edge.from.node === edge.to.node) errors.push(`消息边 ${edge.id}: 不允许自连`)
+      continue
+    }
     const fromPorts = ports.get(fromNode.id).outputs.map((p) => p.name)
     const toPorts = ports.get(toNode.id).inputs.map((p) => p.name)
     if (edge.from.port && fromPorts.length > 0 && !fromPorts.includes(edge.from.port)) {

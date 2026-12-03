@@ -16,6 +16,9 @@ conditional edges and per-element fan-out.
 - Workflow — `input` / `agent` / `team` / `condition` / `output` nodes plus edges; autosaved.
 - Interaction edges (⇄) — link agent nodes into a council: each round every member sees the
   others' previous answers, and an optional judge delivers the verdict.
+- Message edges (✉) — a one-way hand-over between nodes. The receiver waits for the sender and
+  gets its output as a message, or the sender emits
+  `<nightriad:send to="node">…</nightriad:send>` blocks to decide what to pass and where.
 
 **Ports** — `text`, `json`, `number`, `list`, `image`, `file`, `dir`, `any`
 (agent and team *outputs* are `text` / `json` / `number` / `list` / `any`).

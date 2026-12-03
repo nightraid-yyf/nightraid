@@ -391,6 +391,12 @@ window.__ModuleLoader__.load({
       .nr-interaction-handle:hover{border-color:var(--dsw-alias-state-warn-primary);color:var(--dsw-alias-state-warn-primary)}
       .nr-edge.interaction{stroke:var(--dsw-alias-state-warn-primary);stroke-width:1.8;stroke-dasharray:2 5}
       .nr-edge.interaction.sel{stroke-width:2.6}
+      .nr-message-handle{position:absolute;right:92px;top:8px;height:18px;min-width:20px;padding:0 4px;border-radius:9px;
+        font-size:10px;display:inline-flex;align-items:center;justify-content:center;cursor:alias;
+        border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);z-index:3}
+      .nr-message-handle:hover{border-color:var(--dsw-alias-state-success-primary);color:var(--dsw-alias-state-success-primary)}
+      .nr-edge.message{stroke:var(--dsw-alias-state-success-primary);stroke-width:1.8;stroke-dasharray:6 4}
+      .nr-edge.message.sel{stroke-width:2.6}
       .nr-media-pick{display:flex;flex-direction:column;gap:6px;padding:8px;border:1px dashed var(--dsw-alias-border-l2);border-radius:8px}
     `
 
@@ -837,6 +843,30 @@ window.__ModuleLoader__.load({
         flash('已建立评审团交互边(⇄)')
       }, [mutate, workflow, flash])
 
+      const connectMessage = useCallback((fromId, toId) => {
+        if (!workflow || fromId === toId) return
+        const exists = workflow.edges.some((edge) => edge.kind === 'message' && edge.from.node === fromId && edge.to.node === toId)
+        if (exists) {
+          flash('这两个节点之间已经有消息通道')
+          return
+        }
+        mutate((draft) => {
+          draft.edges.push({
+            id: uid('edge'),
+            from: { node: fromId, port: '' },
+            to: { node: toId, port: '' },
+            kind: 'message',
+            condition: null,
+            fork: false,
+            deliver: 'output',
+            rounds: 2,
+            judge: '',
+          })
+          return draft
+        })
+        flash('已建立消息通道(✉):源节点完成后会把内容交给目标节点')
+      }, [mutate, workflow, flash])
+
       const exportTeam = useCallback(async () => {
         if (!workflow) return
         try {
@@ -1169,6 +1199,7 @@ window.__ModuleLoader__.load({
                 }, { silent: true }),
                 onConnect: connect,
                 onConnectCouncil: connectCouncil,
+                onConnectMessage: connectMessage,
                 onOpenDefinition: (node) => {
                   if (node.type === 'agent') setModal({ type: 'agent', id: node.ref })
                   else if (node.type === 'team') setModal({ type: 'team', id: node.ref })
@@ -1504,6 +1535,19 @@ window.__ModuleLoader__.load({
           return
         }
         if (event.button !== 0) return
+        const msgHandleEl = event.target.closest ? event.target.closest('[data-message-handle]') : null
+        if (msgHandleEl) {
+          const fromId = msgHandleEl.getAttribute('data-message-handle')
+          const fromNode = nodeById.get(fromId)
+          const fromGeo = geometry.get(fromId)
+          const anchor = fromNode && fromGeo
+            ? { x: fromNode.position.x + fromGeo.width / 2, y: fromNode.position.y }
+            : screenToWorld(event.clientX, event.clientY)
+          drag.current = { mode: 'message', from: fromId, anchor }
+          setLink({ dir: 'message', anchor, cursor: screenToWorld(event.clientX, event.clientY) })
+          capturePointer(canvasRef.current, event.pointerId)
+          return
+        }
         const handleEl = event.target.closest ? event.target.closest('[data-interaction-handle]') : null
         if (handleEl) {
           const fromId = handleEl.getAttribute('data-interaction-handle')
@@ -1574,6 +1618,8 @@ window.__ModuleLoader__.load({
           setLink({ dir: state.dir, point: state.point, cursor: point, type: state.type })
         } else if (state.mode === 'council') {
           setLink({ dir: 'council', anchor: state.anchor, cursor: screenToWorld(event.clientX, event.clientY) })
+        } else if (state.mode === 'message') {
+          setLink({ dir: 'message', anchor: state.anchor, cursor: screenToWorld(event.clientX, event.clientY) })
         }
       }
 
@@ -1618,6 +1664,20 @@ window.__ModuleLoader__.load({
         const state = drag.current
         drag.current = null
         setPanning(false)
+        if (state && state.mode === 'message') {
+          const nodeEl = document.elementsFromPoint(event.clientX, event.clientY)
+            .map((el) => (el.closest ? el.closest('[data-node-id]') : null))
+            .find(Boolean)
+          if (nodeEl) {
+            const toId = nodeEl.getAttribute('data-node-id')
+            const target = nodeById.get(toId)
+            if (toId !== state.from && target && (target.type === 'agent' || target.type === 'team')) {
+              props.onConnectMessage(state.from, toId)
+            }
+          }
+          setLink(null)
+          return
+        }
         if (state && state.mode === 'council') {
           const nodeEl = document.elementsFromPoint(event.clientX, event.clientY)
             .map((el) => (el.closest ? el.closest('[data-node-id]') : null))
@@ -1684,7 +1744,7 @@ window.__ModuleLoader__.load({
         const fromNode = nodeById.get(edge.from.node)
         const toNode = nodeById.get(edge.to.node)
         if (!fromNode || !toNode) continue
-        if (edge.kind === 'interaction') {
+        if (edge.kind === 'interaction' || edge.kind === 'message') {
           const fromGeo = geometry.get(fromNode.id)
           const toGeo = geometry.get(toNode.id)
           const from = { x: fromNode.position.x + fromGeo.width / 2, y: fromNode.position.y }
@@ -1692,7 +1752,7 @@ window.__ModuleLoader__.load({
           const d = `M ${from.x} ${from.y} L ${to.x} ${to.y}`
           edgeElements.push(h('g', { key: edge.id },
             h('path', { className: 'nr-edge-hit', d, 'data-edge-id': edge.id }),
-            h('path', { className: `nr-edge interaction${selection.edge === edge.id ? ' sel' : ''}`, d })))
+            h('path', { className: `nr-edge ${edge.kind}${selection.edge === edge.id ? ' sel' : ''}`, d })))
           continue
         }
         const fromGeo = geometry.get(fromNode.id)
@@ -1741,9 +1801,9 @@ window.__ModuleLoader__.load({
           h('svg', { className: 'nr-edges', width: 1, height: 1 },
             edgeElements,
             link
-              ? (link.dir === 'council'
+              ? (link.dir === 'council' || link.dir === 'message'
                 ? h('path', {
-                  className: 'nr-edge interaction',
+                  className: `nr-edge ${link.dir}`,
                   d: `M ${link.anchor.x} ${link.anchor.y} L ${link.cursor.x} ${link.cursor.y}`,
                 })
                 : h('path', {
@@ -1794,7 +1854,14 @@ window.__ModuleLoader__.load({
         },
         h('div', { className: 'nr-node-head', style: { background: `color-mix(in srgb, ${meta.color} 12%, transparent)` } },
           h('span', { className: 'nr-node-kind', style: { color: meta.color, background: `color-mix(in srgb, ${meta.color} 18%, transparent)` } }, meta.label),
-          h('span', { className: 'nr-node-name', title: node.name, style: { paddingRight: sessionCount > 0 ? 76 : 22 } }, node.name || node.id),
+          h('span', { className: 'nr-node-name', title: node.name, style: { paddingRight: node.type === 'agent' || node.type === 'team' ? 112 : 22 } }, node.name || node.id),
+          node.type === 'agent' || node.type === 'team'
+            ? h('span', {
+              className: 'nr-message-handle',
+              'data-message-handle': node.id,
+              title: '拖到另一个节点,建立单向消息通道',
+            }, '✉')
+            : null,
           node.type === 'agent'
             ? h('span', {
               className: 'nr-interaction-handle',
@@ -2012,6 +2079,22 @@ window.__ModuleLoader__.load({
               ? h('div', { style: { marginTop: 6 } },
                 h(Btn, { onClick: () => props.onOpenSubRun(runState.subRunId) }, '查看子运行'))
               : null,
+            runState.received && runState.received.length
+              ? h('div', null,
+                h('div', { className: 'nr-sec', style: { marginTop: 8 } }, `收到 ${runState.received.length} 条消息`),
+                h('div', { className: 'nr-scroll', style: { maxHeight: 140 } },
+                  runState.received.map((message, index) =>
+                    h('div', { key: index, className: 'nr-mono', style: { marginBottom: 4 } },
+                      `来自「${message.fromName || message.from}」:\n${message.content}`))))
+              : null,
+            runState.sent && runState.sent.length
+              ? h('div', null,
+                h('div', { className: 'nr-sec', style: { marginTop: 8 } }, `转交 ${runState.sent.length} 条消息`),
+                h('div', { className: 'nr-list' },
+                  runState.sent.map((message, index) =>
+                    h('div', { key: index, className: 'nr-item' },
+                      h('span', { className: 'nr-item-name', title: message.content }, `→ ${message.toLabel || message.to}`)))))
+              : null,
             runState.error ? h('div', { className: 'nr-banner', style: { marginTop: 6 } }, runState.error) : null,
             runState.outputs && runState.outputs.text && !runState.batch
               ? h('div', { className: 'nr-scroll', style: { marginTop: 6 } }, h('div', { className: 'nr-mono' }, String(runState.outputs.text).slice(0, 4000)))
@@ -2043,6 +2126,31 @@ window.__ModuleLoader__.load({
       const { edge, workflow, defs } = props
       const from = workflow.nodes.find((n) => n.id === edge.from.node)
       const to = workflow.nodes.find((n) => n.id === edge.to.node)
+      if (edge.kind === 'message') {
+        return h(
+          React.Fragment,
+          null,
+          h('div', { className: 'nr-sec' }, '消息通道 ✉'),
+          h('div', { className: 'nr-mini' }, `${from ? from.name : edge.from.node} ✉ ${to ? to.name : edge.to.node}`),
+          h('div', { className: 'nr-mini' },
+            '不绑定端口:源节点完成后,按下面的方式把内容交给目标节点;目标节点会等它完成再执行。'),
+          h(Field, { label: '转交方式' },
+            h(Select, {
+              value: edge.deliver || 'output',
+              options: [
+                { value: 'output', label: '整段输出' },
+                { value: 'request', label: '仅显式转交' },
+              ],
+              onChange: (e) => props.onUpdate({ deliver: e.target.value }),
+            })),
+          edge.deliver === 'request'
+            ? h('div', { className: 'nr-mini' },
+              `源节点需要用 <nightriad:send to="${(to && to.id) || '节点ID'}">…</nightriad:send> 显式发送;` +
+              '提示词里会自动列出可转交的节点。')
+            : h('div', { className: 'nr-mini' }, '源节点的最终输出会原样转交;也可以同时用 send 块补充。'),
+          h(Btn, { variant: 'danger', onClick: props.onRemove }, '删除消息边'),
+        )
+      }
       if (edge.kind === 'interaction') {
         const members = councilMembers(workflow, edge.from.node)
         return h(
