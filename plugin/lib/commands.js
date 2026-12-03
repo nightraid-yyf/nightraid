@@ -1,0 +1,223 @@
+/**
+ * Human command: run an orchestration workflow from the conversation.
+ *
+ * `/orchestrator <工作流> <内容>` treats the rest of the composer line as the
+ * workflow's first required input (or a JSON object for multi-input graphs),
+ * waits for the run, and reports the result in the chat.
+ */
+const NAMES = ['orchestrator', 'nightriad']
+const MAX_TEXT = 200000
+
+export function registerCommands(ctx, { ops, settings }) {
+  const disposers = NAMES.map((name) => ctx.commands.register({
+    name,
+    description: '运行编排器里的工作流,把输入框的内容当作该工作流的输入。',
+    input: { hint: '<工作流 ID 或名称> <输入内容>,或 list' },
+    handler: (invocation) => handle(invocation, { ops, settings }),
+  }))
+  return () => {
+    for (const dispose of disposers) dispose()
+  }
+}
+
+async function handle(invocation, { ops, settings }) {
+  const line = String(invocation.rawInput || '').trim()
+  const state = await ops.state()
+  const workflows = state.workflows || []
+
+  if (workflows.length === 0) {
+    return { kind: 'error', text: '还没有工作流。先打开编排器创建一张图,再回来运行。' }
+  }
+  if (!line || line === 'list' || line === 'ls') {
+    return { kind: 'success', text: listText(workflows) }
+  }
+
+  const parsed = parseLine(line, workflows)
+  if (parsed.error) return { kind: 'error', text: parsed.error }
+  if (parsed.text) return { kind: 'success', text: parsed.text }
+
+  const { workflow, inputs } = parsed
+  let run
+  try {
+    run = await ops.run(workflow.id, inputs)
+  } catch (error) {
+    return { kind: 'error', text: `启动失败: ${error.message}` }
+  }
+
+  const settled = await waitForRun(ops, run.id, invocation.signal, settings.commandTimeoutMs)
+  if (!settled) {
+    try {
+      await ops.cancel(run.id)
+    } catch {
+      // ignore
+    }
+    return { kind: 'error', text: '运行超时,已在编排器里取消。' }
+  }
+  if (settled.status === 'cancelled') {
+    return { kind: 'error', text: '运行已取消。' }
+  }
+  return { kind: 'success', text: summarize(settled) }
+}
+
+function parseLine(line, workflows) {
+  const match = line.match(/^(\S+)\s*(.*)$/)
+  const token = match ? match[1] : line
+  const payload = match ? match[2].trim() : ''
+  const workflow = findWorkflow(workflows, token)
+  if (!workflow) {
+    return { error: `找不到工作流「${token}」。\n\n${listText(workflows)}` }
+  }
+  const built = buildInputs(workflow, payload)
+  if (built.error) return built
+  return { workflow, inputs: built.inputs }
+}
+
+function findWorkflow(workflows, token) {
+  const needle = token.toLowerCase()
+  return workflows.find((workflow) => workflow.id.toLowerCase() === needle)
+    || workflows.find((workflow) => String(workflow.name || '').toLowerCase() === needle)
+    || workflows.find((workflow) => String(workflow.id).toLowerCase().startsWith(needle))
+    || null
+}
+
+function buildInputs(workflow, payload) {
+  const fields = []
+  for (const node of workflow.nodes || []) {
+    if (node.type !== 'input') continue
+    for (const field of node.fields || []) fields.push(field)
+  }
+  if (payload.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(payload)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return { inputs: parsed }
+    } catch {
+      return { error: '输入看起来是 JSON,但解析失败。' }
+    }
+  }
+  if (fields.length === 0) return { inputs: {} }
+  const required = fields.filter((field) => field.required)
+  if (required.length > 1) {
+    const keys = required.map((field) => `"${field.name}"`).join(', ')
+    return { error: `这张图需要多个必填输入(${keys}),请用 JSON 传入,例如:{"${required[0].name}":"..."}` }
+  }
+  const target = required[0] || fields[0]
+  if (!payload) {
+    return { error: `请提供「${target.name}」的内容,例如:/orchestrator ${workflow.name} 要处理的内容` }
+  }
+  const value = coerce(target, payload)
+  if (value === null) {
+    return { error: `输入「${target.name}」需要数字,收到: ${payload.slice(0, 40)}` }
+  }
+  return { inputs: { [target.name]: value } }
+}
+
+function coerce(field, payload) {
+  if (field.type === 'number') {
+    const value = Number(payload)
+    return Number.isFinite(value) ? value : null
+  }
+  if (field.type === 'list') {
+    const trimmed = payload.trim()
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed)
+        if (Array.isArray(parsed)) return parsed
+      } catch {
+        // fall through to line splitting
+      }
+    }
+    return trimmed.split('\n').map((line) => line.trim()).filter(Boolean)
+  }
+  if (field.type === 'file' || field.type === 'image') {
+    return { kind: field.type, path: payload, name: payload.split(/[\\/]/).pop() || payload, mediaType: '', bytes: 0 }
+  }
+  if (field.type === 'dir') {
+    return { kind: 'dir', path: payload, name: payload.split(/[\\/]/).filter(Boolean).pop() || payload, mediaType: 'inode/directory', bytes: 0 }
+  }
+  return payload
+}
+
+function waitForRun(ops, runId, signal, timeoutMs) {
+  const limit = Math.max(5000, Number(timeoutMs) || 300000)
+  const deadline = Date.now() + limit
+  return new Promise((resolve) => {
+    const tick = async () => {
+      let run = null
+      try {
+        run = await ops.runStatus(runId)
+      } catch {
+        resolve(null)
+        return
+      }
+      if (run.status !== 'running') {
+        resolve(run)
+        return
+      }
+      if (signal && signal.aborted) {
+        resolve(run)
+        return
+      }
+      if (Date.now() > deadline) {
+        resolve(null)
+        return
+      }
+      setTimeout(tick, 700)
+    }
+    tick()
+  })
+}
+
+function summarize(run) {
+  const elapsed = run.endedAt && run.startedAt ? ((run.endedAt - run.startedAt) / 1000).toFixed(1) : '—'
+  const nodes = Object.values(run.nodes || {})
+  const done = nodes.filter((node) => node.status === 'done').length
+  const failed = nodes.filter((node) => node.status === 'failed').length
+  const lines = [
+    `**${run.workflowName || run.workflowId}** · ${statusLabel(run.status)} · ${elapsed}s · 节点 ${done}/${nodes.length}${failed ? `,${failed} 失败` : ''}`,
+  ]
+  if (run.usage) lines.push(`tokens ${run.usage.inputTokens}/${run.usage.outputTokens}`)
+  if (failed) {
+    const errors = nodes.filter((node) => node.status === 'failed').slice(0, 3)
+      .map((node) => `- ${node.name || node.id}: ${String(node.error || '').slice(0, 200)}`)
+    lines.push('', '失败节点:', ...errors)
+  }
+  const outputs = run.outputs || {}
+  const text = typeof outputs.text === 'string' ? outputs.text : ''
+  if (text) {
+    lines.push('', '```text', clip(text, 4000), '```')
+  } else {
+    const json = JSON.stringify(outputs, null, 2)
+    if (json && json !== '{}') lines.push('', '```json', clip(json, 3000), '```')
+  }
+  if (Array.isArray(run.files) && run.files.length > 0) {
+    lines.push('', '输出文件:')
+    for (const file of run.files.slice(0, 10)) lines.push(`- ${file.path}`)
+  }
+  lines.push('', '_在「编排器」面板的「运行历史」里可以查看完整节点与会话。_')
+  return lines.join('\n')
+}
+
+function listText(workflows) {
+  const rows = workflows.slice(0, 20).map((workflow) => {
+    const inputs = []
+    for (const node of workflow.nodes || []) {
+      if (node.type !== 'input') continue
+      for (const field of node.fields || []) inputs.push(`${field.name}${field.required ? '*' : ''}`)
+    }
+    return `- \`${workflow.id}\` ${workflow.name}${inputs.length ? ` · 输入: ${inputs.join(', ')}` : ''}`
+  })
+  return [
+    '用法:`/orchestrator <工作流 ID 或名称> <输入内容>`;输入多段内容或复杂参数时用 JSON。',
+    '',
+    ...rows,
+  ].join('\n')
+}
+
+function statusLabel(status) {
+  return { succeeded: '成功', failed: '失败', cancelled: '已取消', running: '运行中' }[status] || status
+}
+
+function clip(text, limit) {
+  const value = String(text || '')
+  return value.length > limit ? `${value.slice(0, limit)}\n…(已截断)` : value
+}

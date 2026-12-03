@@ -5,3 +5,4 @@
         dataDir: ''
         maxParallel: 4
         callTimeoutMs: 180000
+        commandTimeoutMs: 300000

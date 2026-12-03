@@ -63,7 +63,12 @@ Nightriad 的长期目标是"给定攻击范围,自主完成侦察 → 探测 �
 **让 agent 自己建图**
 
 插件注册了工具 `nightriad_orchestrator`,与画布共用同一套操作,支持
-`list / get / create / update / delete / duplicate / validate / run / status / cancel / models`。
+`list / get / create / update / delete / duplicate / validate / run / status / cancel / models / export_team`。
+
+**在会话里直接运行**
+
+对话输入框里用 `/orchestrator <工作流> <内容>`(别名 `/nightriad`),内容会作为该工作流的输入;
+`/orchestrator list` 列出可用工作流。命令等待运行结束后把结果贴回对话。
 
 ## 目录
 

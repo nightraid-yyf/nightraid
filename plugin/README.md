@@ -40,9 +40,12 @@ status/usage/log, and a full transcript (system prompt, input, output, reasoning
 every model call. Output nodes can write artifacts to a chosen directory
 (`.md` / `.json` / `.txt` / copied media), either into a per-run folder or with fixed names.
 
+**Command** — `/orchestrator <workflow> <text>` (alias `/nightriad`) runs a saved workflow from
+the conversation and treats the composer text as its input; `/orchestrator list` lists them.
+
 **Tool** — `nightriad_orchestrator` exposes `state`, `list`, `get`, `create`, `update`,
-`delete`, `duplicate`, `validate`, `run`, `status`, `cancel`, `models` over the same
-operations the canvas uses.
+`delete`, `duplicate`, `validate`, `run`, `status`, `cancel`, `models`, `export_team`
+over the same operations the canvas uses.
 
 ## Halves
 

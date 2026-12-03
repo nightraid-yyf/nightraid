@@ -11,8 +11,9 @@ import { createEngine } from './lib/engine.js'
 import { createOperations } from './lib/ops.js'
 import { registerApi } from './lib/api.js'
 import { registerTools } from './lib/tools.js'
+import { registerCommands } from './lib/commands.js'
 
-export const inject = ['tools', 'webServer']
+export const inject = ['tools', 'webServer', 'commands']
 
 export function apply(ctx, config) {
   const settings = normalizeConfig(config)
@@ -22,6 +23,7 @@ export function apply(ctx, config) {
 
   ctx.effect(() => registerApi(ctx, { ops }), 'nightriad-api')
   ctx.effect(() => registerTools(ctx, { ops }), 'nightriad-tools')
+  ctx.effect(() => registerCommands(ctx, { ops, settings }), 'nightriad-commands')
   ctx.effect(
     () => () => {
       engine.dispose()
@@ -41,6 +43,7 @@ function normalizeConfig(config) {
         : path.join(process.cwd(), '.nightriad'),
     maxParallel: clampNumber(raw.maxParallel, 1, 16, 4),
     callTimeoutMs: clampNumber(raw.callTimeoutMs, 5000, 900000, 180000),
+    commandTimeoutMs: clampNumber(raw.commandTimeoutMs, 10000, 900000, 300000),
   }
 }
 
