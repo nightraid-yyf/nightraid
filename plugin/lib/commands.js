@@ -14,14 +14,14 @@ export function registerCommands(ctx, { ops, settings }) {
     description: '运行编排器里的工作流,把输入框的内容当作该工作流的输入。',
     input: { hint: '<工作流 ID 或名称> <输入内容>,或 list' },
     recordInput: true,
-    handler: (invocation) => handle(invocation, { ops, settings }),
+    handler: (invocation) => handle(invocation, { ops, settings, ctx }),
   }))
   return () => {
     for (const dispose of disposers) dispose()
   }
 }
 
-async function handle(invocation, { ops, settings }) {
+async function handle(invocation, { ops, settings, ctx }) {
   const line = String(invocation.rawInput || '').trim()
   const state = await ops.state()
   const workflows = state.workflows || []
@@ -57,7 +57,15 @@ async function handle(invocation, { ops, settings }) {
   if (settled.status === 'cancelled') {
     return { kind: 'error', text: '运行已取消。' }
   }
-  return { kind: 'success', text: summarize(settled) }
+
+  const reply = summarize(settled)
+  const appended = appendChatReply(ctx, invocation.agent, reply, state.defaults)
+  if (appended) {
+    // The transcript already carries the reply; the command only leaves a
+    // small receipt so the run is attributable.
+    return { kind: 'success', text: `已运行「${settled.workflowName || settled.workflowId}」`, sourceEventSeq: appended }
+  }
+  return { kind: 'success', text: reply }
 }
 
 function parseLine(line, workflows) {
@@ -168,15 +176,79 @@ function waitForRun(ops, runId, signal, timeoutMs) {
   })
 }
 
+function attribution(run) {
+  const elapsed = run.endedAt && run.startedAt ? ((run.endedAt - run.startedAt) / 1000).toFixed(1) : '—'
+  const failed = Object.values(run.nodes || {}).filter((node) => node.status === 'failed').length
+  return `_${run.workflowName || run.workflowId} · ${statusLabel(run.status)} · ${elapsed}s`
+    + `${failed ? ` · ${failed} 个节点失败` : ''}_`
+}
+
+/**
+ * Append the result as a real assistant message in a synthetic turn, so it
+ * reads — and is remembered — like a normal reply. Returns the new event's seq,
+ * or null when the session is unavailable or a turn is still open.
+ */
+function appendChatReply(ctx, agent, text, defaults) {
+  if (!ctx || !agent || !text || typeof ctx.get !== 'function') return null
+  const sessions = ctx.get('sessions')
+  if (!sessions || typeof sessions.get !== 'function') return null
+  let session
+  try {
+    session = sessions.get(agent.id)
+  } catch {
+    return null
+  }
+  if (!session || typeof session.append !== 'function' || typeof session.ownEvents !== 'function') return null
+
+  try {
+    const events = session.ownEvents()
+    let lastTurn = 0
+    let insideTurn = false
+    for (let index = events.length - 1; index >= 0; index -= 1) {
+      const event = events[index]
+      if (event.type === 'turn/start') {
+        insideTurn = true
+        lastTurn = Math.max(lastTurn, Number(event.data && event.data.turn) || 0)
+        break
+      }
+      if (event.type === 'turn/end') {
+        lastTurn = Math.max(lastTurn, Number(event.data && event.data.turn) || 0)
+        break
+      }
+    }
+    if (insideTurn) return null
+
+    const turn = lastTurn + 1
+    const provider = (defaults && defaults.provider) || 'nightriad'
+    const model = (defaults && defaults.model) || 'orchestrator'
+    session.append('turn/start', { turn })
+    session.append('step/start', { turn, step: 1 })
+    const message = session.append('assistant/message', {
+      turn,
+      step: 1,
+      message: {
+        role: 'assistant',
+        id: `msg-nightriad-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+        content: [{ type: 'text', text }],
+        source: { kind: 'model', provider, model },
+      },
+      stream: [],
+    }, { surfaceOp: 'append' })
+    session.append('step/end', { turn, step: 1 })
+    session.append('turn/end', { turn, reason: { kind: 'completed' } })
+    return message.seq
+  } catch {
+    return null
+  }
+}
+
 /**
  * Render a finished run the way a normal reply reads: the workflow's output
  * first and unmodified, with only a small attribution line underneath.
  */
 function summarize(run) {
-  const elapsed = run.endedAt && run.startedAt ? ((run.endedAt - run.startedAt) / 1000).toFixed(1) : '—'
-  const nodes = Object.values(run.nodes || {})
-  const failedNodes = nodes.filter((node) => node.status === 'failed')
   const blocks = []
+  const failedNodes = Object.values(run.nodes || {}).filter((node) => node.status === 'failed')
 
   if (run.status === 'failed') {
     blocks.push(`**${run.workflowName || run.workflowId} 运行失败**`)
@@ -192,10 +264,7 @@ function summarize(run) {
     blocks.push(['**已写出文件**', ...run.files.slice(0, 10).map((file) => `- ${file.path}`)].join('\n'))
   }
 
-  const footer = `_${run.workflowName || run.workflowId} · ${statusLabel(run.status)} · ${elapsed}s`
-    + `${failedNodes.length ? ` · ${failedNodes.length} 个节点失败` : ''}_`
-  blocks.push(footer)
-
+  blocks.push(attribution(run))
   return blocks.filter(Boolean).join('\n\n')
 }
 
