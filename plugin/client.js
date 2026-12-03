@@ -2790,59 +2790,6 @@ window.__ModuleLoader__.load({
       else runSelections.delete(key)
     }
 
-    /** Whether this workflow needs text before it can run. */
-    function needsInput(workflow) {
-      for (const node of workflow.nodes || []) {
-        if (node.type !== 'input') continue
-        for (const field of node.fields || []) {
-          if (field.required) return true
-        }
-      }
-      return false
-    }
-
-    /** A no-input workflow still needs a sendable draft for Enter to submit. */
-    const draftRefills = new Map()
-
-    function prefillDraft(scope, sessionId) {
-      try {
-        const actx = scope.sessions.scope(sessionId)
-        if (!actx) return
-        const input = scope.conversation.input.for(actx)
-        const store = input.state
-        const read = () => {
-          const state = store && typeof store.get === 'function' ? store.get() : store && store.value
-          return state && typeof state.draft === 'string' ? state.draft : ''
-        }
-        let lastSet = 0
-        const fill = () => {
-          const now = Date.now()
-          if (now - lastSet < 250) return
-          lastSet = now
-          input.setDraft('\u200B')
-        }
-        if (read() === '') fill()
-        input.focus()
-        stopDraftRefill(sessionId)
-        if (store && typeof store.subscribe === 'function') {
-          const off = store.subscribe(() => {
-            if (read() === '') fill()
-          })
-          draftRefills.set(sessionId, () => {
-            try { off && off() } catch { /* ignore */ }
-            draftRefills.delete(sessionId)
-          })
-        }
-      } catch {
-        // No live composer here; the user can still add text manually.
-      }
-    }
-
-    function stopDraftRefill(sessionId) {
-      const stop = draftRefills.get(sessionId)
-      if (stop) stop()
-    }
-
     function WorkflowRunControl(props) {
       const [workflows, setWorkflows] = useState([])
       const [choice, setChoice] = useState(() => runSelectionFor(props.sessionId))
@@ -2881,12 +2828,7 @@ window.__ModuleLoader__.load({
             setOpen(false)
             const next = id === 'off' ? '' : id
             setChoice(next)
-            Promise.resolve(props.arm(next))
-              .then(() => {
-                const workflow = workflows.find((item) => item.id === next)
-                if (workflow && !needsInput(workflow) && typeof props.prefill === 'function') props.prefill()
-              })
-              .catch((error) => props.onError && props.onError(error))
+            Promise.resolve(props.arm(next)).catch((error) => props.onError && props.onError(error))
           },
           onClose: () => { setOpen(false) },
           anchor: h('button', {
@@ -2920,8 +2862,8 @@ window.__ModuleLoader__.load({
         // Composer tool row, next to the permission control. Picking a workflow
         // writes the command prefix into the draft, so the next Enter is the
         // workflow's input instead of a chat message.
-        ctx.inject(['sessions', 'conversation'], (scope) =>
-          scope.slots.inject('conversation.input.left', () => scope.slots.register({
+        ctx.slots.inject('conversation.input.left', () =>
+          ctx.slots.register({
             name: 'conversation.input.left',
             id: 'nightraid-run',
             order: 5,
@@ -2931,12 +2873,10 @@ window.__ModuleLoader__.load({
               arm: async (workflowId) => {
                 runRememberSelection(sessionId, workflowId)
                 await api('POST', '/arm', { sessionId, workflowId })
-                if (!workflowId) stopDraftRefill(sessionId)
               },
-              prefill: () => prefillDraft(scope, sessionId),
               onError: () => {},
             }),
-          }, WorkflowRunControl)))
+          }, WorkflowRunControl))
       },
     }
   },

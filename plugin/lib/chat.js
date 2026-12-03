@@ -31,6 +31,7 @@ export function registerArmedChat(ctx, { ops, armed, settings }) {
     // Only the agent loop sends tool schemas; title/compaction one-shots do not.
     if (!options || !Array.isArray(options.tools) || options.tools.length === 0) return next()
     const input = lastUserText(options.messages)
+    if (!input) return next()
     return runAsStream({ ctx, ops, settings, workflowId, input, guard })
   }
 
@@ -175,9 +176,7 @@ function workflowInputs(workflow, payload) {
     if (node.type !== 'input') continue
     for (const field of node.fields || []) fields.push(field)
   }
-  const text = String(payload || '').replace(/\u200B/g, '').trim()
-  const required = fields.filter((field) => field.required)
-  if (text === '' && required.length === 0) return { inputs: {} }
+  const text = String(payload || '').trim()
   if (text.startsWith('{')) {
     try {
       const parsed = JSON.parse(text)
@@ -187,6 +186,7 @@ function workflowInputs(workflow, payload) {
     }
   }
   if (fields.length === 0) return { inputs: {} }
+  const required = fields.filter((field) => field.required)
   if (required.length > 1) {
     return { error: `这张图需要多个必填输入(${required.map((field) => field.name).join(', ')}),请改用 JSON 传入。` }
   }
