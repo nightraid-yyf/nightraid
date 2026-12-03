@@ -12,6 +12,7 @@ import { createOperations } from './lib/ops.js'
 import { registerApi } from './lib/api.js'
 import { registerTools } from './lib/tools.js'
 import { registerCommands } from './lib/commands.js'
+import { createArmedStore, registerArmedChat } from './lib/chat.js'
 
 export const inject = ['tools', 'webServer', 'commands']
 
@@ -20,10 +21,12 @@ export function apply(ctx, config) {
   const store = createStore({ dataDir: settings.dataDir })
   const engine = createEngine({ store, settings, ctx })
   const ops = createOperations({ store, engine })
+  const armed = createArmedStore()
 
-  ctx.effect(() => registerApi(ctx, { ops, settings }), 'nightraid-api')
+  ctx.effect(() => registerApi(ctx, { ops, settings, armed }), 'nightraid-api')
   ctx.effect(() => registerTools(ctx, { ops }), 'nightraid-tools')
   ctx.effect(() => registerCommands(ctx, { ops, settings }), 'nightraid-commands')
+  ctx.effect(() => registerArmedChat(ctx, { ops, armed, settings }), 'nightraid-chat')
   ctx.effect(
     () => () => {
       engine.dispose()

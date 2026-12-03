@@ -32,7 +32,7 @@ const MEDIA_TYPES = {
   yaml: 'text/yaml',
 }
 
-export function registerApi(ctx, { ops, settings }) {
+export function registerApi(ctx, { ops, settings, armed }) {
   const dispose = ctx.webServer.register({ kind: 'prefix', path: PREFIX, handler })
   return () => dispose()
 
@@ -115,6 +115,26 @@ export function registerApi(ctx, { ops, settings }) {
         status: 200,
         body: { ok: true, runId: outcome.runId, status: outcome.status, appended: outcome.appended != null },
       }
+    }
+    if (segments[0] === 'arm') {
+      if (segments.length === 1 && method === 'GET') {
+        const sessionId = search.get('sessionId') || ''
+        return { status: 200, body: { workflowId: (armed && armed.get(sessionId)) || '' } }
+      }
+      if (segments.length === 1 && method === 'POST') {
+        const { sessionId, workflowId } = body || {}
+        if (!sessionId) throw httpError(400, '缺少 sessionId')
+        const agents = ctx.get('agents')
+        if (!agents || !agents.get(sessionId)) throw httpError(404, '找不到活动会话')
+        if (workflowId) {
+          const workflow = ops.get('workflow', workflowId)
+          armed.set(String(sessionId), workflow.id)
+        } else {
+          armed.delete(String(sessionId))
+        }
+        return { status: 200, body: { ok: true, workflowId: workflowId ? String(workflowId) : '' } }
+      }
+      throw httpError(404, '未知的 arm 路由')
     }
     if (segments[0] === 'listing' && method === 'GET') {
       return { status: 200, body: await inspectDirectory(search.get('path') || '') }

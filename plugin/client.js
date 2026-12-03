@@ -13,8 +13,6 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const { useState, useEffect, useRef, useMemo, useCallback } = React
-    // Same shared primitives PermissionSelect uses for its dropdown.
-    const { Menu, IconChevronDownOutlineRegular } = require('@deepseek-ai/dsh-client-ui-primitives')
 
     const PANEL_ID = 'nightraid'
     const PANEL_LABEL = '编排器'
@@ -395,7 +393,7 @@ window.__ModuleLoader__.load({
       .nr-edge.interaction.sel{stroke-width:2.6}
 
       /* Trigger copied from PermissionSelect.module.css. The popup card, its
-         rows and the trailing check come from the shared Menu primitive, so
+         rows and the trailing check follow the composer menu pattern, so
          the control matches the permission and model menus exactly. */
       .nr-run-control{display:inline-flex;align-items:center;gap:4px;min-width:0}
       .nr-pick-trigger{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:220px;height:28px;
@@ -2793,52 +2791,46 @@ window.__ModuleLoader__.load({
     function WorkflowRunControl(props) {
       const [workflows, setWorkflows] = useState([])
       const [choice, setChoice] = useState(() => runSelectionFor(props.sessionId))
-      const [open, setOpen] = useState(false)
-      useEffect(() => { setOpen(false) }, [props.sessionId])
+      const [error, setError] = useState('')
       useEffect(() => {
         let alive = true
         api('GET', '/state')
           .then((data) => { if (alive) setWorkflows((data && data.workflows) || []) })
           .catch(() => {})
+        if (props.sessionId) {
+          api('GET', '/arm?sessionId=' + encodeURIComponent(props.sessionId))
+            .then((data) => { if (alive && data && data.workflowId) setChoice(data.workflowId) })
+            .catch(() => {})
+        }
         return () => { alive = false }
-      }, [])
-      useEffect(() => { runRememberSelection(props.sessionId, choice) }, [props.sessionId, choice])
-      const current = workflows.find((workflow) => workflow.id === choice) || null
-      const currentLabel = current ? current.name : '编排器:关'
-
-      const items = [{ id: 'off', label: '编排器:关' }].concat(
-        workflows.map((workflow) => ({ id: workflow.id, label: workflow.name })))
-
+      }, [props.sessionId])
+      const pick = async (workflowId) => {
+        setChoice(workflowId)
+        runRememberSelection(props.sessionId, workflowId)
+        setError('')
+        try {
+          await api('POST', '/arm', { sessionId: props.sessionId, workflowId })
+        } catch (err) {
+          setError(err.message || '切换失败')
+        }
+      }
       return h('div', { className: 'nr-run-control' },
-        h(Menu, {
-          open,
-          items,
-          selectedId: choice || 'off',
-          side: 'top',
-          portal: true,
-          onSelect: (id) => {
-            setOpen(false)
-            const next = id === 'off' ? '' : id
-            setChoice(next)
-            if (next !== '') {
-              const workflow = workflows.find((item) => item.id === next)
-              if (workflow && typeof props.prime === 'function') props.prime(workflow)
-            }
+        h('span', { className: 'nr-run-trigger' },
+          h('span', { className: 'nr-run-triggerIcon' },
+            h('svg', { viewBox: '0 0 14 14', fill: 'none', 'aria-hidden': 'true' },
+              h('rect', { x: 1, y: 1, width: 5, height: 5, rx: 1.5, stroke: 'currentColor' }),
+              h('rect', { x: 8, y: 8, width: 5, height: 5, rx: 1.5, stroke: 'currentColor' }),
+              h('path', { d: 'M6 3.5h3.5V8', stroke: 'currentColor', strokeLinecap: 'round' }))),
+          h('select', {
+            className: 'nr-run-select',
+            value: choice || '',
+            title: '选择编排器:选中后,聊天框里发送的消息会用它来回答',
+            onChange: (event) => pick(event.target.value),
           },
-          onClose: () => { setOpen(false) },
-          anchor: h('button', {
-            type: 'button',
-            className: 'nr-pick-trigger',
-            title: current
-              ? `已选「${current.name}」:在输入框输入内容或添加附件,回车直接交给该工作流`
-              : '选择要运行的工作流(默认为关)',
-            'aria-label': `工作流: ${currentLabel}`,
-            onClick: () => setOpen(!open),
-          },
-          h('span', { className: 'nr-pick-label' }, currentLabel),
-          h('span', { className: open ? 'nr-pick-chevron open' : 'nr-pick-chevron', 'aria-hidden': 'true' },
-            h(IconChevronDownOutlineRegular))),
-        }))
+          h('option', { value: '' }, '编排器:关'),
+          workflows.map((workflow) => h('option', { key: workflow.id, value: workflow.id }, workflow.name))),
+          h('span', { className: 'nr-run-caret' }, '▾')),
+        error ? h('span', { className: 'nr-run-note', title: error }, error) : null)
     }
 
     return {
@@ -2854,35 +2846,17 @@ window.__ModuleLoader__.load({
         ctx.slots.inject('sidebar.panellist', () =>
           ctx.slots.register({ name: 'sidebar.panellist', id: PANEL_ID, order: 20, label: () => panelLabel(ctx) }, NightraidIcon),
         )
-        // Composer tool row, next to the permission control. Picking a workflow
-        // writes the command prefix into the draft, so the next Enter is the
-        // workflow's input instead of a chat message.
-        ctx.inject(['sessions', 'conversation'], (scope) => {
-          scope.slots.inject('conversation.input.left', () => scope.slots.register({
+        // Composer tool row, next to the permission control. The choice arms
+        // the session: later chat messages are answered by that workflow.
+        ctx.slots.inject('conversation.input.left', () =>
+          ctx.slots.register({
             name: 'conversation.input.left',
             id: 'nightraid-run',
             order: 5,
             label: () => '编排器',
-            inject: (sessionId) => ({
-              sessionId,
-              prime: (workflow) => {
-                try {
-                  const actx = scope.sessions.scope(sessionId)
-                  if (actx === undefined) return
-                  const input = scope.conversation.input.for(actx)
-                  const store = input.state
-                  const state = store && typeof store.get === 'function' ? store.get() : store && store.value
-                  const draft = state && typeof state.draft === 'string' ? state.draft : ''
-                  if (draft.trim() !== '' && !draft.startsWith('/nightraid')) return
-                  input.setDraft(`/nightraid ${workflow.name || workflow.id} `)
-                  input.focus()
-                } catch {
-                  // No live composer for this session: the picker still holds the choice.
-                }
-              },
-            }),
-          }, WorkflowRunControl))
-        })
+            inject: (sessionId) => ({ sessionId }),
+          }, WorkflowRunControl),
+        )
       },
     }
   },
