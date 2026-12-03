@@ -4,9 +4,9 @@
  * messages reach the canvas, the HTTP API, and an agent tool.
  */
 
-export const PORT_TYPES = ['text', 'json', 'number', 'image', 'file', 'dir', 'any']
+export const PORT_TYPES = ['text', 'json', 'number', 'list', 'image', 'file', 'dir', 'any']
 /** A text model produces text; media only flows in from inputs and uploads. */
-export const OUTPUT_PORT_TYPES = ['text', 'json', 'number', 'any']
+export const OUTPUT_PORT_TYPES = ['text', 'json', 'number', 'list', 'any']
 export const NODE_TYPES = ['input', 'agent', 'team', 'condition', 'output']
 export const TEAM_PATTERNS = ['sequential', 'parallel', 'supervisor', 'debate']
 export const OUTPUT_FORMATS = ['text', 'json']
@@ -191,6 +191,7 @@ export function emptyEdge(from, to, patch = {}) {
     from: { node: from.node, port: from.port },
     to: { node: to.node, port: to.port },
     condition: null,
+    fork: false,
     ...patch,
   }
 }
@@ -277,6 +278,7 @@ export function normalizeEdge(raw, errors) {
     from: { node: str(from.node, ''), port: str(from.port, '') },
     to: { node: str(to.node, ''), port: str(to.port, '') },
     condition: src.condition ? normalizeCondition(src.condition, errors) : null,
+    fork: Boolean(src.fork),
   }
 }
 

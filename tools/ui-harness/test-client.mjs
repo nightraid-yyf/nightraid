@@ -320,6 +320,23 @@ if (outputNode) {
   check('output node inspector offers a naming mode', false, 'output node not found')
 }
 
+// ---- edges expose the per-element fork switch
+const edgeEl = host.querySelector('[data-edge-id]')
+if (edgeEl) {
+  await act(async () => {
+    edgeEl.dispatchEvent(new dom.window.MouseEvent('pointerdown', { bubbles: true, button: 0 }))
+  })
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 30))
+  })
+  const edgeHtml = host.innerHTML
+  check('edge inspector offers per-element fork', edgeHtml.includes('按元素拆分执行'))
+  check('edge inspector explains the fork behaviour', edgeHtml.includes('每个元素各执行一次') || edgeHtml.includes('勾选也不会拆分'))
+} else {
+  check('edge inspector offers per-element fork', false, 'no edge element')
+  check('edge inspector explains the fork behaviour', false, 'no edge element')
+}
+
 const failed = results.filter((result) => !result.ok)
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`)
 console.log(`fetch calls: ${calls.length}`)

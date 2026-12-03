@@ -468,6 +468,125 @@ async function main() {
   check('number output keeps its type', numberState.nodes.out1 && numberState.nodes.out1.outputs && numberState.nodes.out1.outputs.score === 7,
     typeof (numberState.nodes.out1 && numberState.nodes.out1.outputs && numberState.nodes.out1.outputs.score))
 
+  // ---- J. list ports and per-element fan-out
+  const listFlow = await create('workflow', {
+    id: `test-list-${suffix}`,
+    name: `列表拆分 ${suffix}`,
+    nodes: [
+      { id: 'in1', type: 'input', name: '输入', position: { x: 0, y: 0 }, fields: [{ name: 'items', type: 'list', required: true }] },
+      { id: 'out1', type: 'output', name: '逐个', position: { x: 320, y: 0 }, fields: [{ name: 'item', type: 'text' }] },
+    ],
+    edges: [{
+      id: 'e1',
+      from: { node: 'in1', port: 'items' },
+      to: { node: 'out1', port: 'item' },
+      condition: null,
+      fork: true,
+    }],
+  })
+  const listRun = await call('POST', `/workflows/${encodeURIComponent(listFlow.id)}/run`, {
+    inputs: { items: '["alpha","beta","gamma"]' },
+  })
+  let listState = listRun
+  for (let i = 0; i < 20 && listState.status === 'running'; i += 1) {
+    await delay(250)
+    listState = await call('GET', `/runs/${encodeURIComponent(listRun.id)}`)
+  }
+  const listNode = listState.nodes.out1 || {}
+  check('forked node runs once per element', listNode.batch && listNode.batch.count === 3 && listNode.batch.done === 3,
+    JSON.stringify(listNode.batch && { count: listNode.batch.count, done: listNode.batch.done }))
+  const forkedValues = listNode.outputs ? listNode.outputs.item : null
+  check('forked outputs are aggregated into an array',
+    Array.isArray(forkedValues) && forkedValues.length === 3 && forkedValues[0] === 'alpha',
+    JSON.stringify(forkedValues))
+
+  // An empty list skips the node instead of running it once with nothing.
+  const emptyRun = await call('POST', `/workflows/${encodeURIComponent(listFlow.id)}/run`, { inputs: { items: '[]' } })
+  let emptyState = emptyRun
+  for (let i = 0; i < 10 && emptyState.status === 'running'; i += 1) {
+    await delay(200)
+    emptyState = await call('GET', `/runs/${encodeURIComponent(emptyRun.id)}`)
+  }
+  check('empty list skips the forked node', emptyState.nodes.out1 && emptyState.nodes.out1.status === 'skipped',
+    emptyState.nodes.out1 && emptyState.nodes.out1.status)
+
+  // A directory forks into one file per element.
+  const dirFiles = path.join(process.cwd(), `.nightriad-fork-${suffix}`)
+  cleanupPaths.push(dirFiles)
+  fs.mkdirSync(dirFiles, { recursive: true })
+  fs.writeFileSync(path.join(dirFiles, 'a.txt'), 'a', 'utf8')
+  fs.writeFileSync(path.join(dirFiles, 'b.txt'), 'b', 'utf8')
+  const dirForkFlow = await create('workflow', {
+    id: `test-dir-fork-${suffix}`,
+    name: `目录拆分 ${suffix}`,
+    nodes: [
+      { id: 'in1', type: 'input', name: '输入', position: { x: 0, y: 0 }, fields: [{ name: 'folder', type: 'dir', required: true }] },
+      { id: 'out1', type: 'output', name: '每个文件', position: { x: 320, y: 0 }, fields: [{ name: 'file', type: 'file' }] },
+    ],
+    edges: [{
+      id: 'e1',
+      from: { node: 'in1', port: 'folder' },
+      to: { node: 'out1', port: 'file' },
+      condition: null,
+      fork: true,
+    }],
+  })
+  const dirForkRun = await call('POST', `/workflows/${encodeURIComponent(dirForkFlow.id)}/run`, {
+    inputs: { folder: { kind: 'dir', path: dirFiles, name: path.basename(dirFiles), mediaType: 'inode/directory', bytes: 0 } },
+  })
+  let dirForkState = dirForkRun
+  for (let i = 0; i < 20 && dirForkState.status === 'running'; i += 1) {
+    await delay(250)
+    dirForkState = await call('GET', `/runs/${encodeURIComponent(dirForkRun.id)}`)
+  }
+  const dirForkNode = dirForkState.nodes.out1 || {}
+  check('directory forks into one item per file',
+    dirForkNode.batch && dirForkNode.batch.count === 2 && dirForkNode.batch.done === 2,
+    JSON.stringify(dirForkNode.batch && { count: dirForkNode.batch.count }))
+  const files = dirForkNode.outputs ? dirForkNode.outputs.file : null
+  check('each directory element is a file value',
+    Array.isArray(files) && files.length === 2 && files.every((item) => item && item.kind === 'file'))
+
+  // A real agent runs once per element and reports one conversation each.
+  const echoAgent = await create('agent', {
+    name: `回显员-${suffix}`,
+    goal: '原样输出收到的内容,不要解释。',
+    systemPrompt: '只回显内容。',
+    inputs: [{ name: 'item', type: 'text', required: false }],
+    outputs: [{ name: 'text', type: 'list' }],
+    outputFormat: 'text',
+  })
+  const agentForkFlow = await create('workflow', {
+    id: `test-agent-fork-${suffix}`,
+    name: `Agent 拆分 ${suffix}`,
+    nodes: [
+      { id: 'in1', type: 'input', name: '输入', position: { x: 0, y: 0 }, fields: [{ name: 'items', type: 'list', required: true }] },
+      { id: 'a1', type: 'agent', name: '回显员', position: { x: 320, y: 0 }, ref: echoAgent.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } },
+    ],
+    edges: [{
+      id: 'e1',
+      from: { node: 'in1', port: 'items' },
+      to: { node: 'a1', port: 'item' },
+      condition: null,
+      fork: true,
+    }],
+  })
+  const agentForkRun = await call('POST', `/workflows/${encodeURIComponent(agentForkFlow.id)}/run`, {
+    inputs: { items: '["one","two"]' },
+  })
+  let agentForkState = agentForkRun
+  for (let i = 0; i < 60 && agentForkState.status === 'running'; i += 1) {
+    await delay(400)
+    agentForkState = await call('GET', `/runs/${encodeURIComponent(agentForkRun.id)}`)
+  }
+  const agentForkNode = agentForkState.nodes.a1 || {}
+  check('agent forks once per element', agentForkNode.batch && agentForkNode.batch.count === 2 && agentForkNode.batch.done === 2,
+    JSON.stringify(agentForkNode.batch && { count: agentForkNode.batch.count, done: agentForkNode.batch.done }))
+  check('each fork element keeps its own conversation', Array.isArray(agentForkNode.sessions) && agentForkNode.sessions.length >= 2,
+    `${(agentForkNode.sessions || []).length} sessions`)
+  check('list output from a forked agent is an array', Array.isArray(agentForkNode.outputs && agentForkNode.outputs.text),
+    typeof (agentForkNode.outputs && agentForkNode.outputs.text))
+
   const failed = results.filter((r) => !r.ok)
   console.log(`\n${results.length - failed.length}/${results.length} checks passed`)
   return failed.length === 0

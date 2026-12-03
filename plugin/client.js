@@ -43,8 +43,8 @@ window.__ModuleLoader__.load({
 
     // ---------------------------------------------------------------- constants
 
-    const TYPE_LABEL = { text: '文本', json: 'JSON', number: '数值', image: '图片', file: '文件', dir: '目录', any: '任意' }
-    const OUTPUT_TYPE_LABEL = { text: '文本', json: 'JSON', number: '数值', any: '任意' }
+    const TYPE_LABEL = { text: '文本', json: 'JSON', number: '数值', list: '数组', image: '图片', file: '文件', dir: '目录', any: '任意' }
+    const OUTPUT_TYPE_LABEL = { text: '文本', json: 'JSON', number: '数值', list: '数组', any: '任意' }
     const NODE_META = {
       agent: { label: 'Agent', color: 'var(--dsw-alias-brand-primary)' },
       team: { label: 'Team', color: '#8b5cf6' },
@@ -146,8 +146,15 @@ window.__ModuleLoader__.load({
       return `M ${from.x} ${from.y} C ${from.x + dx} ${from.y}, ${to.x - dx} ${to.y}, ${to.x} ${to.y}`
     }
 
-    function compatibleTypes(a, b) {
-      return a === 'any' || b === 'any' || !a || !b || a === b
+    function compatibleTypes(from, to) {
+      if (!from || !to) return true
+      if (from === 'any' || to === 'any') return true
+      if (from === to) return true
+      // A directory can be split into files or a list; a list can feed a
+      // scalar port when the edge forks per element.
+      if (from === 'dir' && (to === 'file' || to === 'list')) return true
+      if (from === 'list' && ['text', 'json', 'number', 'file'].includes(to)) return true
+      return false
     }
 
     function createsCycle(edges, fromNode, toNode) {
@@ -1381,7 +1388,7 @@ window.__ModuleLoader__.load({
         }
         for (const portEl of ports) {
           const type = portType(portEl.getAttribute('data-node'), role === 'in' ? 'out' : 'in', portEl.getAttribute('data-port'))
-          if (compatibleTypes(want, type)) return portEl
+          if (link.dir === 'in' ? compatibleTypes(type, want) : compatibleTypes(want, type)) return portEl
         }
         const nodeEl = elements.map((el) => (el.closest ? el.closest('[data-node-id]') : null)).find(Boolean)
         if (nodeEl) {
@@ -1390,7 +1397,7 @@ window.__ModuleLoader__.load({
           if (geo) {
             const candidates = role === 'in' ? geo.ports.inputs : geo.ports.outputs
             for (const candidate of candidates) {
-              if (compatibleTypes(want, candidate.type)) {
+              if (link.dir === 'in' ? compatibleTypes(candidate.type, want) : compatibleTypes(want, candidate.type)) {
                 return { getAttribute: (name) => (name === 'data-node' ? nodeId : name === 'data-port' ? candidate.name : null) }
               }
             }
@@ -1456,7 +1463,8 @@ window.__ModuleLoader__.load({
         if (!link) return false
         if (role === link.dir) return false
         if (nodeId === link.node) return false
-        return compatibleTypes(link.type, portType(nodeId, role, portName))
+        const other = portType(nodeId, role, portName)
+        return link.dir === 'in' ? compatibleTypes(other, link.type) : compatibleTypes(link.type, other)
       }
 
       const edgeElements = []
@@ -1547,7 +1555,7 @@ window.__ModuleLoader__.load({
             : node.type === 'condition' ? describeCondition(node.test)
               : node.targetDir ? `→ ${node.targetDir}` : `${(node.fields || []).length} 个字段`
       const statusText = runState && runState.status && runState.status !== 'pending'
-        ? `${statusLabel(runState.status)}${runState.error ? ' · ' + runState.error.slice(0, 36) : ''}`
+        ? `${statusLabel(runState.status)}${runState.batch ? ` · 拆分 ${runState.batch.done}/${runState.batch.count}` : ''}${runState.error ? ' · ' + runState.error.slice(0, 36) : ''}`
         : subtitle
       return h(
         'div',
@@ -1743,8 +1751,18 @@ window.__ModuleLoader__.load({
               ? h('div', { style: { marginTop: 6 } },
                 h(Btn, { onClick: () => props.onOpenSession() }, `查看会话 (${runState.sessions.length})`))
               : null,
+            runState.batch
+              ? h('div', null,
+                h('div', { className: 'nr-sec', style: { marginTop: 8 } }, `拆分执行 · ${runState.batch.done}/${runState.batch.count} 成功`),
+                h('div', { className: 'nr-list', style: { maxHeight: 180, overflow: 'auto' } },
+                  runState.batch.items.map((item) =>
+                    h('div', { key: item.index, className: 'nr-item' },
+                      h('span', { className: 'nr-dot', style: { background: item.status === 'done' ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-state-error-primary)' } }),
+                      h('span', { className: 'nr-item-name', title: item.error || item.preview || item.label }, item.label),
+                      h('span', { className: 'nr-mini' }, item.status === 'done' ? '' : '失败')))))
+              : null,
             runState.error ? h('div', { className: 'nr-banner', style: { marginTop: 6 } }, runState.error) : null,
-            runState.outputs && runState.outputs.text
+            runState.outputs && runState.outputs.text && !runState.batch
               ? h('div', { className: 'nr-scroll', style: { marginTop: 6 } }, h('div', { className: 'nr-mono' }, String(runState.outputs.text).slice(0, 4000)))
               : null,
             runState.outputs
@@ -1771,14 +1789,29 @@ window.__ModuleLoader__.load({
     }
 
     function EdgeInspector(props) {
-      const { edge, workflow } = props
+      const { edge, workflow, defs } = props
       const from = workflow.nodes.find((n) => n.id === edge.from.node)
       const to = workflow.nodes.find((n) => n.id === edge.to.node)
+      const fromPorts = from ? nodePortsClient(from, defs || { agents: [], teams: [] }) : { outputs: [] }
+      const fromPort = fromPorts.outputs.find((port) => port.name === edge.from.port)
+      const forkable = Boolean(fromPort && (fromPort.type === 'list' || fromPort.type === 'dir'))
       return h(
         React.Fragment,
         null,
         h('div', { className: 'nr-sec' }, '连线'),
         h('div', { className: 'nr-mini' }, `${from ? from.name : edge.from.node}.${edge.from.port} → ${to ? to.name : edge.to.node}.${edge.to.port}`),
+        h('label', { className: 'nr-item', style: { cursor: 'pointer' } },
+          h('input', {
+            type: 'checkbox',
+            checked: Boolean(edge.fork),
+            onChange: (e) => props.onUpdate({ fork: e.target.checked }),
+          }),
+          h('span', { className: 'nr-item-name' }, '按元素拆分执行'),
+          fromPort ? h('span', { className: 'nr-mini' }, fromPort.type) : null),
+        h('div', { className: 'nr-mini' },
+          forkable
+            ? '勾选后,下游节点会按这个输出的每个元素各执行一次(目录会按其中每个文件拆分),结果汇总成数组。'
+            : '上游不是数组或目录;勾选也不会拆分,当前按普通连线执行。'),
         h(ConditionEditor, {
           value: edge.condition || { kind: 'always', value: '' },
           onChange: (condition) => props.onUpdate({ condition: condition.kind === 'always' ? null : condition }),
@@ -2021,7 +2054,9 @@ window.__ModuleLoader__.load({
               h(TextArea, {
                 value: values[key],
                 'aria-invalid': Boolean(field.required && !String(values[key] || '').trim()),
-                placeholder: field.description || '输入内容',
+                placeholder: field.type === 'list'
+                  ? '每行一个元素,或粘贴 JSON 数组,例如 ["a.txt","b.txt"]'
+                  : (field.description || '输入内容'),
                 onChange: (e) => setValues({ ...values, [key]: e.target.value }),
               }))
           }),

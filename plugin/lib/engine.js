@@ -294,14 +294,19 @@ export function createEngine({ store, settings, ctx }) {
         const entry = run.edges[edge.id]
         if (entry && entry.taken) inputs[edge.to.port] = entry.value
       }
-      const result = await executeNode(node, { inputs, ports, run, signal: runSignal })
-      state.outputs = result && result.outputs ? result.outputs : {}
-      state.usage = result && result.usage ? result.usage : null
-      state.sessions = result && result.sessions ? result.sessions : []
-      if (state.usage) addUsage(run, state.usage)
-      state.status = 'done'
+      const forkEdge = taken.find((edge) => edge.fork && isForkableValue(run.edges[edge.id] && run.edges[edge.id].value))
+      if (forkEdge) {
+        await runForkedNode(node, { ports, inputs, run, runSignal, state, forkEdge })
+      } else {
+        const result = await executeNode(node, { inputs, ports, run, signal: runSignal })
+        state.outputs = result && result.outputs ? result.outputs : {}
+        state.usage = result && result.usage ? result.usage : null
+        state.sessions = result && result.sessions ? result.sessions : []
+        if (state.usage) addUsage(run, state.usage)
+        state.status = 'done'
+        pushLog(run, node.id, 'info', '完成')
+      }
       state.endedAt = Date.now()
-      pushLog(run, node.id, 'info', '完成')
     } catch (error) {
       // Keep the failed attempt's transcript so the node can explain itself.
       if (error && error.session) state.sessions = [error.session]
@@ -318,6 +323,102 @@ export function createEngine({ store, settings, ctx }) {
       settleEdges(run, node.id, groupEdgesForSettle(run, node.id))
       store.saveRun(run)
     }
+  }
+
+  /**
+   * Fan-out: run this node once per element of the forked edge's value.
+   * An array yields its elements; a directory yields one media value per file.
+   */
+  async function runForkedNode(node, { ports, inputs, run, runSignal, state, forkEdge }) {
+    const items = expandForkItems(run.edges[forkEdge.id].value)
+    if (items.length === 0) {
+      state.status = 'skipped'
+      state.error = '拆分后没有元素'
+      state.outputs = {}
+      pushLog(run, node.id, 'info', '拆分后没有元素,节点跳过')
+      return
+    }
+    pushLog(run, node.id, 'info', `按元素拆分执行,共 ${items.length} 个元素`)
+    const results = new Array(items.length)
+    let cursor = 0
+    const width = Math.max(1, Math.min(settings.maxParallel, items.length))
+    const workers = Array.from({ length: width }, async () => {
+      for (;;) {
+        const index = cursor++
+        if (index >= items.length) return
+        if (runSignal.aborted) return
+        const itemInputs = { ...inputs, [forkEdge.to.port]: items[index] }
+        try {
+          const result = await executeNode(node, { inputs: itemInputs, ports, run, signal: runSignal })
+          results[index] = {
+            status: 'done',
+            outputs: result && result.outputs ? result.outputs : {},
+            usage: result && result.usage ? result.usage : null,
+            sessions: result && result.sessions ? result.sessions : [],
+          }
+        } catch (error) {
+          results[index] = {
+            status: 'failed',
+            error: error && error.message ? error.message : String(error),
+            outputs: {},
+            sessions: [],
+            usage: null,
+          }
+        }
+      }
+    })
+    await Promise.all(workers)
+
+    const doneCount = results.filter((entry) => entry && entry.status === 'done').length
+    const failedCount = results.filter((entry) => entry && entry.status === 'failed').length
+
+    const outputs = {}
+    // Output nodes expose fields rather than output ports, so aggregate over
+    // whichever side actually carries values.
+    const aggregateKeys = ports.outputs.length
+      ? ports.outputs.map((port) => port.name)
+      : ports.inputs.map((port) => port.name)
+    for (const name of aggregateKeys) {
+      outputs[name] = results.map((entry) => (entry && entry.status === 'done' && entry.outputs ? entry.outputs[name] : null))
+    }
+    state.outputs = outputs
+    state.usage = results.reduce((sum, entry) => {
+      if (!entry || !entry.usage) return sum
+      return {
+        inputTokens: sum.inputTokens + Number(entry.usage.inputTokens || 0),
+        outputTokens: sum.outputTokens + Number(entry.usage.outputTokens || 0),
+      }
+    }, { inputTokens: 0, outputTokens: 0 })
+    if (state.usage.inputTokens || state.usage.outputTokens) addUsage(run, state.usage)
+
+    state.sessions = []
+    results.forEach((entry, index) => {
+      if (!entry) return
+      for (const session of entry.sessions || []) {
+        if (state.sessions.length >= 40) return
+        state.sessions.push({ ...session, label: `${session.label} · ${labelOfItem(items[index], index)}`, batchIndex: index })
+      }
+    })
+    state.batch = {
+      count: items.length,
+      done: doneCount,
+      failed: failedCount,
+      items: results.map((entry, index) => ({
+        index,
+        label: labelOfItem(items[index], index),
+        status: entry ? entry.status : 'skipped',
+        error: entry ? entry.error || null : null,
+        preview: entry && entry.outputs ? String(entry.outputs.text || '').slice(0, 160) : '',
+      })),
+    }
+    if (failedCount === items.length) {
+      state.status = 'failed'
+      state.error = `全部 ${items.length} 个元素处理失败`
+    } else {
+      state.status = 'done'
+      if (failedCount > 0) state.error = `${failedCount}/${items.length} 个元素处理失败`
+    }
+    pushLog(run, node.id, failedCount ? 'warn' : 'info', `拆分执行完成:${doneCount} 成功 / ${failedCount} 失败`)
   }
 
   function groupEdgesForSettle(run, nodeId) {
@@ -355,6 +456,8 @@ export function createEngine({ store, settings, ctx }) {
         const numeric = toNumber(value)
         if (numeric === null) throw new Error(`入参 "${field.name}" 需要数字,收到: ${stringifyValue(value).slice(0, 80)}`)
         outputs[field.name] = numeric
+      } else if (field.type === 'list') {
+        outputs[field.name] = toList(value)
       } else {
         validateInputValue(field, value)
         outputs[field.name] = value
@@ -1079,6 +1182,77 @@ function guessImageMediaType(target) {
   return IMAGE_TYPES[extension] || 'image/png'
 }
 
+const TEXT_EXTENSIONS = new Set([
+  'txt', 'md', 'json', 'csv', 'log', 'html', 'xml', 'yml', 'yaml', 'ini', 'toml', 'conf',
+  'py', 'js', 'mjs', 'ts', 'tsx', 'jsx', 'go', 'rs', 'java', 'c', 'h', 'cpp', 'hpp', 'cs',
+  'rb', 'php', 'sh', 'ps1', 'sql', 'kt', 'swift', 'scala', 'lua', 'pl',
+])
+
+function mediaTypeOf(target) {
+  const extension = String(target || '').split('.').pop().toLowerCase()
+  if (IMAGE_TYPES[extension]) return IMAGE_TYPES[extension]
+  if (TEXT_EXTENSIONS.has(extension)) return 'text/plain'
+  return 'application/octet-stream'
+}
+
+/** Forkable when the value is an array, or a directory to expand into files. */
+function isForkableValue(value) {
+  if (Array.isArray(value)) return true
+  return isMedia(value) && value.kind === 'dir'
+}
+
+function expandForkItems(value) {
+  if (Array.isArray(value)) return value
+  if (isMedia(value) && value.kind === 'dir') {
+    const scan = scanDirectory(value.path || '')
+    return scan.files.map((file) => ({
+      kind: 'file',
+      path: file.path,
+      name: file.name,
+      mediaType: mediaTypeOf(file.path),
+      bytes: file.bytes,
+    }))
+  }
+  return []
+}
+
+function labelOfItem(item, index) {
+  if (isMedia(item)) return item.name || item.path || `#${index + 1}`
+  if (typeof item === 'string') return item.slice(0, 60)
+  if (typeof item === 'number' || typeof item === 'boolean') return String(item)
+  if (item && typeof item === 'object') {
+    try {
+      return JSON.stringify(item).slice(0, 60)
+    } catch {
+      return `#${index + 1}`
+    }
+  }
+  return `#${index + 1}`
+}
+
+/** Accept an array, a JSON array string, or one item per line. */
+function toList(value) {
+  if (Array.isArray(value)) return value
+  if (value === null || value === undefined) return []
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed) return []
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed)
+        if (Array.isArray(parsed)) return parsed
+      } catch {
+        // fall through to line splitting
+      }
+    }
+    return trimmed
+      .split('\n')
+      .map((line) => line.replace(/^\s*[-*]\s+/, '').trim())
+      .filter(Boolean)
+  }
+  return [value]
+}
+
 function formatBytes(bytes) {
   if (!bytes) return '0 B'
   if (bytes < 1024) return `${bytes} B`
@@ -1140,6 +1314,10 @@ function sanitizeInputs(inputs) {
         mediaType: String(value.mediaType || '').slice(0, 120),
         bytes: Number(value.bytes) || 0,
       }
+      continue
+    }
+    if (Array.isArray(value)) {
+      out[name] = value.slice(0, 500)
       continue
     }
     out[name] = typeof value === 'string' ? value : stringifyValue(value)
@@ -1212,9 +1390,7 @@ function shapeAgentOutputs(definition, node, text) {
     ? parseJsonLoose(text)
     : null
   for (const port of ports) {
-    if (port.name === 'text') {
-      outputs.text = text
-    } else if (port.type === 'number') {
+    if (port.type === 'number') {
       let source = text
       if (parsed !== null && parsed !== undefined) {
         if (typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -1224,6 +1400,13 @@ function shapeAgentOutputs(definition, node, text) {
         }
       }
       outputs[port.name] = toNumber(source)
+    } else if (port.type === 'list') {
+      let list = null
+      if (Array.isArray(parsed)) list = parsed
+      else if (parsed && typeof parsed === 'object' && Array.isArray(parsed[port.name])) list = parsed[port.name]
+      outputs[port.name] = list || toList(text)
+    } else if (port.name === 'text') {
+      outputs.text = text
     } else if (parsed !== null && parsed !== undefined) {
       outputs[port.name] = parsed
     } else {
