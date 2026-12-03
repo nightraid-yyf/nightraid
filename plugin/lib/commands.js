@@ -60,8 +60,11 @@ async function handle(invocation, { ops, settings, ctx }) {
     signal: invocation.signal,
   })
   if (outcome.error) return { kind: 'error', text: outcome.error }
-  // The command result carries the whole reply: it belongs to this invocation,
-  // so a later message cannot reorder or drop it.
+  if (outcome.delivered) {
+    // The reply landed in the transcript as a durable notice, the same way a
+    // subagent settlement does; the command leaves only a receipt.
+    return { kind: 'success', text: `已运行「${outcome.name}」` }
+  }
   return { kind: 'success', text: outcome.reply }
 }
 
@@ -229,12 +232,13 @@ export async function executeWorkflowInChat({ ops, ctx, agent, workflow, inputs,
     return { error: '运行已取消。', runId: run.id }
   }
   const reply = summarize(settled)
+  const delivered = deliverNotice(ctx, agent, reply, settled.workflowName || settled.workflowId)
   return {
     runId: run.id,
     status: settled.status,
     name: settled.workflowName || settled.workflowId,
     reply,
-    appended: null,
+    delivered,
   }
 }
 
@@ -249,6 +253,38 @@ function attribution(run) {
   const failed = Object.values(run.nodes || {}).filter((node) => node.status === 'failed').length
   return `_${run.workflowName || run.workflowId} · ${statusLabel(run.status)} · ${elapsed}s`
     + `${failed ? ` · ${failed} 个节点失败` : ''}_`
+}
+
+/**
+ * Deliver the run result the way a subagent settlement reaches its parent: one
+ * durable user-message notice appended to the session, so it stays in the
+ * transcript and in the model's context across later turns. Returns false when
+ * the session cannot take it, and the caller then falls back to the command
+ * result text.
+ */
+function deliverNotice(ctx, agent, text, name) {
+  if (!ctx || !agent || !text || typeof ctx.get !== 'function') return false
+  try {
+    const sessions = ctx.get('sessions')
+    if (!sessions || typeof sessions.get !== 'function') return false
+    const session = sessions.get(agent.id)
+    if (!session || typeof session.append !== 'function') return false
+    session.append('user/message', {
+      role: 'user',
+      id: `msg-nightraid-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+      content: [{ type: 'text', text }],
+      source: {
+        kind: 'subagent-settled',
+        form: 'notice',
+        summary: `工作流「${name}」已运行`,
+        stopReason: 'completed',
+        senderSessionId: agent.id,
+      },
+    }, { surfaceOp: 'append' })
+    return true
+  } catch {
+    return false
+  }
 }
 
 /**
