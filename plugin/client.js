@@ -13,6 +13,8 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const { useState, useEffect, useRef, useMemo, useCallback } = React
+    // Same shared primitives PermissionSelect uses for its dropdown.
+    const { Menu, IconChevronDownOutlineRegular } = require('@deepseek-ai/dsh-client-ui-primitives')
 
     const PANEL_ID = 'nightraid'
     const PANEL_LABEL = '编排器'
@@ -392,40 +394,27 @@ window.__ModuleLoader__.load({
       .nr-edge.interaction{stroke:var(--dsw-alias-state-warn-primary);stroke-width:1.8;stroke-dasharray:2 5}
       .nr-edge.interaction.sel{stroke-width:2.6}
 
-      /* Same chip chrome as the permission control next to it. */
+      /* Trigger copied from PermissionSelect.module.css. The popup card, its
+         rows and the trailing check come from the shared Menu primitive, so
+         the control matches the permission and model menus exactly. */
       .nr-run-control{display:inline-flex;align-items:center;gap:4px;min-width:0}
-      .nr-run-trigger{position:relative;display:inline-flex;align-items:center;min-width:0}
-      .nr-run-select{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:220px;height:28px;
+      .nr-pick-trigger{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:220px;height:28px;
         padding:0 4px 0 8px;border:none;border-radius:var(--dsw-radius-sm);outline:none;background:transparent;
         color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px;font-weight:500;cursor:pointer}
-      @media (hover:hover){.nr-run-select:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}}
-      .nr-run-select:focus-visible{box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
-      .nr-run-select:disabled{color:var(--dsw-alias-label-dimmed);cursor:default}
-      .nr-run-triggerIcon{display:inline-flex;flex:0 0 auto}
-      .nr-run-triggerIcon svg{width:14px;height:14px;display:block}
-      .nr-run-selectLabel{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-      .nr-run-caret{display:inline-flex;flex:0 0 auto;color:var(--dsw-alias-label-caption);
+      @media (hover:hover){.nr-pick-trigger:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}}
+      .nr-pick-trigger:focus-visible{box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
+      .nr-pick-trigger:disabled{color:var(--dsw-alias-label-dimmed);cursor:default}
+      .nr-pick-triggerIcon{display:inline-flex;flex:0 0 auto}
+      .nr-pick-triggerIcon svg{width:14px;height:14px}
+      .nr-pick-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .nr-pick-chevron{display:inline-flex;flex:0 0 auto;color:var(--dsw-alias-label-caption);
         transition:transform 120ms ease}
-      .nr-run-caret.open{transform:rotate(180deg)}
-      .nr-run-caret svg{width:14px;height:14px;display:block}
-      /* Same menu surface as the shared Menu primitive: elevation stroke, no border. */
-      .nr-run-menu{position:absolute;bottom:calc(100% + 4px);left:0;right:0;z-index:100;box-sizing:border-box;
-        display:flex;flex-direction:column;min-width:min(220px,100%);max-height:320px;overflow:hidden;padding:4px;
-        border:0;border-radius:var(--dsw-radius-lg);background:var(--dsw-specific-menu);
-        backdrop-filter:var(--dsw-menu-backdrop-filter);--dsw-elevation-stroke-color:var(--dsw-alias-border-l1);
-        box-shadow:var(--dsw-elevation-prominent);outline:none}
-      .nr-run-option{display:flex;align-items:center;gap:6px;width:100%;min-height:34px;padding:6px 8px;border:none;
-        border-radius:var(--dsw-radius-md);background:transparent;color:var(--dsw-alias-label-primary);
-        font-size:13px;line-height:20px;text-align:left;cursor:pointer}
-      .nr-run-option:hover{background:var(--dsw-alias-interactive-bg-hover)}
-      .nr-run-optionLabel{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-      .nr-run-check{margin-left:auto;display:inline-flex;color:var(--dsw-alias-label-primary);visibility:hidden}
-      .nr-run-check svg{width:14px;height:14px;display:block}
-      .nr-run-option[aria-selected="true"] .nr-run-check{visibility:visible}
-      .nr-run-input{height:28px;width:200px;border-radius:var(--dsw-radius-sm);border:.5px solid var(--dsw-alias-border-l2);
-        background:transparent;color:var(--dsw-alias-label-primary);font-size:13px;padding:0 8px;outline:none}
+      .nr-pick-chevron.open{transform:rotate(180deg)}
+      /* Text field in the same family: no border, hover/focus tint only. */
+      .nr-run-input{height:28px;width:200px;border:none;border-radius:var(--dsw-radius-sm);background:transparent;
+        color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;padding:0 8px;outline:none}
       .nr-run-input::placeholder{color:var(--dsw-alias-label-tertiary)}
-      .nr-run-input:focus{border-color:var(--dsw-alias-brand-primary)}
+      .nr-run-input:hover,.nr-run-input:focus{background:var(--dsw-alias-interactive-bg-hover)}
       .nr-run-go{height:28px;border-radius:var(--dsw-radius-sm);border:none;background:0 0;cursor:pointer;
         color:var(--dsw-alias-label-primary);font-size:13px;font-weight:500;padding:0 8px}
       .nr-run-go:hover:not([disabled]){background:var(--dsw-alias-interactive-bg-hover)}
@@ -2810,22 +2799,6 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false)
       const [note, setNote] = useState('')
       const [open, setOpen] = useState(false)
-      const rootRef = useRef(null)
-      // Close on outside press or Escape, like the shared Menu.
-      useEffect(() => {
-        if (!open) return undefined
-        const onPointerDown = (event) => {
-          const root = rootRef.current
-          if (root && !root.contains(event.target)) setOpen(false)
-        }
-        const onKeyDown = (event) => { if (event.key === 'Escape') setOpen(false) }
-        document.addEventListener('mousedown', onPointerDown)
-        document.addEventListener('keydown', onKeyDown)
-        return () => {
-          document.removeEventListener('mousedown', onPointerDown)
-          document.removeEventListener('keydown', onKeyDown)
-        }
-      }, [open])
       useEffect(() => { setOpen(false) }, [props.sessionId])
       useEffect(() => {
         let alive = true
@@ -2854,46 +2827,38 @@ window.__ModuleLoader__.load({
           setBusy(false)
         }
       }
-      const options = [{ id: '', name: '编排器:关' }].concat(
-        workflows.map((workflow) => ({ id: workflow.id, name: workflow.name })))
       const currentLabel = current ? current.name : '编排器:关'
 
-      const triggerIcon = h('span', { className: 'nr-run-triggerIcon', 'aria-hidden': 'true' },
-        h('svg', { viewBox: '0 0 16 16', fill: 'none' },
-          h('rect', { x: 1.75, y: 1.75, width: 5, height: 5, rx: 1.5, stroke: 'currentColor', strokeWidth: 1.25 }),
-          h('rect', { x: 9.25, y: 9.25, width: 5, height: 5, rx: 1.5, stroke: 'currentColor', strokeWidth: 1.25 }),
-          h('path', { d: 'M6.75 4.25h3.5v3.5', stroke: 'currentColor', strokeWidth: 1.25, strokeLinecap: 'round' })))
+      const items = [{ id: 'off', label: '编排器:关' }].concat(
+        workflows.map((workflow) => ({ id: workflow.id, label: workflow.name })))
 
-      const caretIcon = h('span', { className: open ? 'nr-run-caret open' : 'nr-run-caret', 'aria-hidden': 'true' },
-        h('svg', { viewBox: '0 0 16 16', fill: 'none' },
-          h('path', { d: 'M4 6.25 8 10.25 12 6.25', stroke: 'currentColor', strokeWidth: 1.25, strokeLinecap: 'round', strokeLinejoin: 'round' })))
-
-      const trigger = h('span', { className: 'nr-run-trigger', ref: rootRef },
-        h('button', {
-          className: 'nr-run-select',
+      const picker = h(Menu, {
+        open,
+        items,
+        selectedId: choice || 'off',
+        side: 'top',
+        portal: true,
+        onSelect: (id) => { setOpen(false); setChoice(id === 'off' ? '' : id) },
+        onClose: () => { setOpen(false) },
+        anchor: h('button', {
           type: 'button',
-          'aria-haspopup': 'listbox',
-          'aria-expanded': open ? 'true' : 'false',
+          className: 'nr-pick-trigger',
           title: '选择要运行的工作流(默认为关)',
+          'aria-label': `工作流: ${currentLabel}`,
           onClick: () => setOpen(!open),
-        }, triggerIcon, h('span', { className: 'nr-run-selectLabel' }, currentLabel), caretIcon),
-        open ? h('div', { className: 'nr-run-menu', role: 'listbox', 'aria-label': '工作流' },
-          options.map((item) => h('button', {
-            key: item.id || 'off',
-            type: 'button',
-            role: 'option',
-            'aria-selected': item.id === choice ? 'true' : 'false',
-            className: 'nr-run-option',
-            onClick: () => { setOpen(false); setChoice(item.id) },
-          },
-          h('span', { className: 'nr-run-optionLabel' }, item.name),
-          h('span', { className: 'nr-run-check', 'aria-hidden': 'true' },
-            h('svg', { viewBox: '0 0 16 16', fill: 'none' },
-              h('path', { d: 'M3.5 8.5 6.5 11.5 12.5 5', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round' }))))))
-          : null)
+        },
+        h('span', { className: 'nr-pick-triggerIcon', 'aria-hidden': 'true' },
+          h('svg', { viewBox: '0 0 16 16', fill: 'none' },
+            h('rect', { x: 1.75, y: 1.75, width: 5, height: 5, rx: 1.5, stroke: 'currentColor', strokeWidth: 1.25 }),
+            h('rect', { x: 9.25, y: 9.25, width: 5, height: 5, rx: 1.5, stroke: 'currentColor', strokeWidth: 1.25 }),
+            h('path', { d: 'M6.75 4.25h3.5v3.5', stroke: 'currentColor', strokeWidth: 1.25, strokeLinecap: 'round' }))),
+        h('span', { className: 'nr-pick-label' }, currentLabel),
+        h('span', { className: open ? 'nr-pick-chevron open' : 'nr-pick-chevron', 'aria-hidden': 'true' },
+          h(IconChevronDownOutlineRegular))),
+      })
 
       return h('div', { className: 'nr-run-control' },
-        trigger,
+        picker,
         current ? h(React.Fragment, null,
           h('input', {
             className: 'nr-run-input',
