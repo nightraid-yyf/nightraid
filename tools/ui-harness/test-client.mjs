@@ -325,6 +325,25 @@ if (runButton) {
   check('image input renders a file picker', false, 'no run button')
 }
 
+// ---- double click opens the definition editor
+const agentNodeEl = host.querySelector('[data-node-id="n2"]')
+if (agentNodeEl) {
+  await act(async () => {
+    agentNodeEl.dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true }))
+  })
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  })
+  check('double click opens the agent editor', host.innerHTML.includes('编辑 Agent · 调研员'))
+  await act(async () => {
+    dom.window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  })
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  })
+} else {
+  check('double click opens the agent editor', false, 'agent node not found')
+}
 // ---- composer run control
 const runRegistration = registrations.get('conversation.input.left:nightraid-run')
 check('composer offers a workflow control', Boolean(runRegistration))

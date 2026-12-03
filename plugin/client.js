@@ -1080,6 +1080,10 @@ window.__ModuleLoader__.load({
                 onConnectCouncil: connectCouncil,
                 onConnectMessage: connectMessage,
                 onOpenDefinition: (node) => {
+                  if (!node.ref) {
+                    flash('这个节点还没有绑定 agent / team,先在右侧检查器里选择')
+                    return
+                  }
                   if (node.type === 'agent') setModal({ type: 'agent', id: node.ref })
                   else if (node.type === 'team') setModal({ type: 'team', id: node.ref })
                 },
@@ -1682,11 +1686,14 @@ window.__ModuleLoader__.load({
             if (!nodeEl) return
             const node = nodeById.get(nodeEl.getAttribute('data-node-id'))
             if (!node) return
+            // Agent / team nodes open their own editor; the run transcript is
+            // reachable from the inspector instead.
+            if (node.type === 'agent' || node.type === 'team') {
+              props.onOpenDefinition(node)
+              return
+            }
             const state = run && run.nodes ? run.nodes[node.id] : null
-            // A node that already ran opens its transcript; otherwise the
-            // double click keeps its original meaning (edit the definition).
             if (state && state.sessions && state.sessions.length > 0) props.onOpenSession(node)
-            else props.onOpenDefinition(node)
           },
           style: {
             backgroundPosition: `${view.x}px ${view.y}px`,
