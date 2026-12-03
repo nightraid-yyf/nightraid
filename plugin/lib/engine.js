@@ -43,6 +43,7 @@ export function createEngine({ store, settings, ctx }) {
       edges: {},
       inbox: {},
       missedMessages: [],
+      retries: {},
       log: [],
       usage: { inputTokens: 0, outputTokens: 0 },
       parentRunId: (extra && extra.parentRunId) || null,
@@ -247,6 +248,9 @@ export function createEngine({ store, settings, ctx }) {
     const incoming = groupEdges(dataEdges, (e) => e.to.node)
     const outgoing = groupEdges(dataEdges, (e) => e.from.node)
     const councils = councilGroups(workflow)
+    const retryEdges = workflow.edges.filter((edge) => edge.kind === 'retry')
+    const retryIncoming = groupEdges(retryEdges, (edge) => edge.to.node)
+    const edgeById = new Map(workflow.edges.map((edge) => [edge.id, edge]))
     let remaining = new Set(nodes.keys())
     let stuck = false
     pushLog(run, null, 'info', `开始运行「${run.workflowName}」,共 ${nodes.size} 个节点`)
@@ -256,11 +260,14 @@ export function createEngine({ store, settings, ctx }) {
       if (!edges.every((e) => TERMINAL.has((run.nodes[e.from.node] || {}).status))) return { ready: false }
       const failedSource = edges.some((e) => ['failed', 'blocked'].includes((run.nodes[e.from.node] || {}).status))
       if (failedSource) return { ready: true, blocked: true }
-      const dataEdges = edges.filter((e) => e.kind !== 'interaction')
-      if (dataEdges.length === 0) return { ready: true, taken: [] }
+      const dataEdges = edges.filter((e) => e.kind !== 'interaction' && e.kind !== 'retry')
+      // A retry edge only provides a value from the round that triggered it.
+      const liveRetry = (retryIncoming.get(id) || []).filter((edge) => (run.retries[edge.id] || 0) > 0)
+      if (dataEdges.length === 0 && liveRetry.length === 0) return { ready: true, taken: [] }
       const satisfied = dataEdges.filter((e) => run.edges[e.id] && run.edges[e.id].taken)
-      if (satisfied.length === 0) return { ready: true, skipped: true }
-      return { ready: true, taken: satisfied.filter((e) => Boolean(e.to.port)) }
+      if (satisfied.length === 0 && liveRetry.length === 0) return { ready: true, skipped: true }
+      const taken = satisfied.concat(liveRetry).filter((e) => Boolean(e.to.port) || e.passContext)
+      return { ready: true, taken }
     }
 
     const finishNode = (id, status, error, message, level) => {
@@ -364,6 +371,27 @@ export function createEngine({ store, settings, ctx }) {
           remaining.delete(item.node.id)
         }
       }
+
+      // Bounded retry edges: when the source finished and the condition holds,
+      // roll its target (and everything downstream) back to pending.
+      for (const edge of retryEdges) {
+        const source = run.nodes[edge.from.node]
+        if (!source || source.status !== 'done') continue
+        if (!retryWants(run, edge, source)) continue
+        const used = run.retries[edge.id] || 0
+        if (used >= (edge.rounds || 1)) continue
+        if ((run.retries.__total || 0) >= 12) {
+          pushLog(run, edge.from.node, 'warn', '重试次数已达上限,停止回边')
+          continue
+        }
+        run.retries[edge.id] = used + 1
+        run.retries.__total = (run.retries.__total || 0) + 1
+        const value = stringifyValue((source.outputs && (source.outputs.text ?? Object.values(source.outputs)[0])) ?? '')
+        run.edges[edge.id] = { taken: true, value }
+        const affected = rollback(run, edge.to.node, outgoing, edgeById, remaining)
+        pushLog(run, edge.from.node, 'warn', `未通过裁决,回边重试(第 ${used + 1} 轮):${[...affected].map((id) => (run.nodes[id] || {}).name || id).join('、')}`)
+        progressed = true
+      }
     }
 
     if (runSignal.aborted) run.status = 'cancelled'
@@ -374,6 +402,51 @@ export function createEngine({ store, settings, ctx }) {
     writeOutputArtifacts(run, workflow)
     pushLog(run, null, run.status === 'succeeded' ? 'info' : 'error', `运行结束: ${run.status}`)
     finalize(run)
+  }
+
+  /** Whether a retry edge should fire for its finished source. */
+  function retryWants(run, edge, source) {
+    if (!edge.condition) return true
+    const value = source.outputs && (source.outputs.text ?? Object.values(source.outputs)[0])
+    try {
+      return evaluateCondition(edge.condition, value)
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * Roll a node and everything reachable from it back to pending so the
+   * scheduler runs them again, keeping edges that come from untouched nodes.
+   */
+  function rollback(run, startId, outgoing, edgeById, remaining) {
+    const affected = new Set()
+    const stack = [startId]
+    while (stack.length > 0) {
+      const id = stack.pop()
+      if (affected.has(id)) continue
+      affected.add(id)
+      for (const edge of outgoing.get(id) || []) stack.push(edge.to.node)
+    }
+    for (const id of affected) {
+      const state = run.nodes[id]
+      if (!state || state.status === 'running') continue
+      state.status = 'pending'
+      state.outputs = {}
+      state.error = null
+      state.sessions = []
+      state.usage = null
+      state.endedAt = 0
+      state.received = undefined
+      state.sent = undefined
+      state.subRunId = null
+    }
+    for (const edgeId of Object.keys(run.edges)) {
+      const edge = edgeById.get(edgeId)
+      if (edge && edge.kind === 'data' && affected.has(edge.from.node)) delete run.edges[edgeId]
+    }
+    for (const id of affected) remaining.add(id)
+    return affected
   }
 
   async function runWave(wave, run, resolve, runSignal) {
@@ -415,6 +488,7 @@ export function createEngine({ store, settings, ctx }) {
         if (edge.kind === 'message') continue
         const entry = run.edges[edge.id]
         if (!entry || !entry.taken) continue
+        if (!edge.to.port) continue
         const key = edge.to.port
         if (!grouped.has(key)) grouped.set(key, [])
         grouped.get(key).push(entry.value)
@@ -425,6 +499,23 @@ export function createEngine({ store, settings, ctx }) {
         inputs[port] = mergePortValues(values, declared && declared.type)
         if (values.length > 1) {
           pushLog(run, node.id, 'info', `输入端口「${port}」收到 ${values.length} 条已触发的连线,已合并`)
+        }
+      }
+      // Edges marked "pass context" also hand their value to the target's
+      // context port, so a chain can accumulate background.
+      const contextPort = (ports.inputs || []).find((item) => item.type === 'context')
+      if (contextPort) {
+        const carried = []
+        for (const edge of taken) {
+          if (!edge.passContext) continue
+          const entry = run.edges[edge.id]
+          if (!entry || !entry.taken) continue
+          const text = stringifyValue(entry.value)
+          if (text) carried.push(text)
+        }
+        if (carried.length > 0) {
+          const existing = inputs[contextPort.name]
+          inputs[contextPort.name] = [existing, ...carried].filter(Boolean).join('\n\n')
         }
       }
       const messages = takeMessages(run, node.id)
@@ -1309,6 +1400,7 @@ export function createEngine({ store, settings, ctx }) {
       usage: cloneJson(run.usage),
       files: cloneJson(run.files || []),
       inbox: cloneJson(run.inbox || {}),
+      retries: cloneJson(run.retries || {}),
       missedMessages: cloneJson(run.missedMessages || []),
       parentRunId: run.parentRunId || null,
       parentNodeId: run.parentNodeId || null,

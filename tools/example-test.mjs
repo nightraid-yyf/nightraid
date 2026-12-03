@@ -38,6 +38,7 @@ const EXPECTED = [
   ['problem-analysis', (wf) => wf.nodes.some((n) => n.type === 'input' && n.fields.some((f) => f.type === 'context'))
     && wf.edges.some((e) => e.fork)
     && wf.edges.some((e) => e.kind === 'interaction')
+    && wf.edges.some((e) => e.kind === 'retry')
     && wf.nodes.some((n) => n.type === 'condition')],
   ['condition', (wf) => wf.nodes.some((n) => n.type === 'condition') && wf.edges.some((e) => e.condition)],
   ['fanout', (wf) => wf.edges.some((e) => e.fork)],

@@ -65,6 +65,12 @@ export function validateWorkflow(workflow, resolveAgent, resolveTeam, options = 
       if (edge.from.node === edge.to.node) errors.push(`交互边 ${edge.id}: 不允许自连`)
       continue
     }
+    if (edge.kind === 'retry') {
+      // A retry edge is a bounded back edge: the scheduler re-runs its target
+      // when the source finishes and the condition holds.
+      if (edge.from.node === edge.to.node) errors.push(`重试回边 ${edge.id}: 不允许自连`)
+      continue
+    }
     if (edge.kind === 'message') {
       const agentLike = (node) => node.type === 'agent' || node.type === 'team'
       if (!agentLike(fromNode) || !agentLike(toNode)) {
@@ -107,7 +113,7 @@ export function topoOrder(workflow) {
     adjacency.set(node.id, [])
   }
   for (const edge of workflow.edges) {
-    if (edge.kind === 'interaction') continue
+    if (edge.kind === 'interaction' || edge.kind === 'retry') continue
     if (!indegree.has(edge.from.node) || !indegree.has(edge.to.node)) continue
     if (edge.from.node === edge.to.node) continue
     adjacency.get(edge.from.node).push(edge.to.node)
@@ -133,7 +139,7 @@ export function wouldCycle(workflow, fromNodeId, toNodeId) {
   if (fromNodeId === toNodeId) return true
   const adjacency = new Map()
   for (const edge of workflow.edges) {
-    if (edge.kind === 'interaction') continue
+    if (edge.kind === 'interaction' || edge.kind === 'retry') continue
     if (!adjacency.has(edge.from.node)) adjacency.set(edge.from.node, [])
     adjacency.get(edge.from.node).push(edge.to.node)
   }

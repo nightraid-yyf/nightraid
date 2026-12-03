@@ -692,6 +692,41 @@ async function main() {
       && Boolean(councilState.outputs && councilState.outputs.text),
     councilState.nodes.out1 && councilState.nodes.out1.status)
 
+  // ---- O. bounded retry edges (no model calls: condition nodes only)
+  const retryFlow = await create('workflow', {
+    id: `test-retry-${suffix}`,
+    name: `回边重试 ${suffix}`,
+    nodes: [
+      { id: 'in1', type: 'input', name: '文本', position: { x: 0, y: 0 }, fields: [{ name: 'text', type: 'text', required: true }] },
+      { id: 'gate', type: 'condition', name: '需要重试?', position: { x: 300, y: 0 }, test: { kind: 'contains', value: 'loop' } },
+      { id: 'body', type: 'condition', name: '处理', position: { x: 600, y: 0 }, test: { kind: 'always', value: '' } },
+      { id: 'out1', type: 'output', name: '结果', position: { x: 900, y: 0 }, fields: [{ name: 'text', type: 'text' }] },
+    ],
+    edges: [
+      { id: 'e1', from: { node: 'in1', port: 'text' }, to: { node: 'gate', port: 'in' } },
+      { id: 'e2', from: { node: 'gate', port: 'pass' }, to: { node: 'body', port: 'in' } },
+      { id: 'e3', from: { node: 'body', port: 'pass' }, to: { node: 'out1', port: 'text' } },
+      {
+        id: 'r1',
+        from: { node: 'gate', port: 'pass' },
+        to: { node: 'body', port: 'in' },
+        kind: 'retry',
+        rounds: 2,
+        condition: { kind: 'contains', value: 'loop' },
+        passContext: false,
+      },
+    ],
+  })
+  const retryRun = await call('POST', `/workflows/${encodeURIComponent(retryFlow.id)}/run`, { inputs: { text: 'loop' } })
+  let retryState = retryRun
+  for (let i = 0; i < 40 && retryState.status === 'running'; i += 1) {
+    await delay(150)
+    retryState = await call('GET', `/runs/${encodeURIComponent(retryRun.id)}`)
+  }
+  check('retry edge reruns its target', retryState.status === 'succeeded' && retryState.retries && retryState.retries.r1 === 2,
+    JSON.stringify(retryState.retries || {}))
+  check('retry rounds are logged', Array.isArray(retryState.log) && retryState.log.some((entry) => String(entry.message).includes('回边重试')))
+
   // ---- M. message channels between nodes
   const relayer = await create('agent', {
     name: `情报员-${suffix}`,

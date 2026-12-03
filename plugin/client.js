@@ -412,6 +412,12 @@ window.__ModuleLoader__.load({
         font-size:10px;display:inline-flex;align-items:center;justify-content:center;cursor:alias;
         border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);z-index:3}
       .nr-message-handle:hover{border-color:var(--dsw-alias-state-success-primary);color:var(--dsw-alias-state-success-primary)}
+      .nr-retry-handle{position:absolute;right:120px;top:8px;height:18px;min-width:20px;padding:0 4px;border-radius:9px;
+        font-size:10px;display:inline-flex;align-items:center;justify-content:center;cursor:alias;
+        border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);z-index:3}
+      .nr-retry-handle:hover{border-color:#8b5cf6;color:#8b5cf6}
+      .nr-edge.retry{stroke:#8b5cf6;stroke-width:1.8;stroke-dasharray:8 3 2 3}
+      .nr-edge.retry.sel{stroke-width:2.6}
       .nr-edge.message{stroke:var(--dsw-alias-state-success-primary);stroke-width:1.8;stroke-dasharray:6 4}
       .nr-edge.message.sel{stroke-width:2.6}
       .nr-media-pick{display:flex;flex-direction:column;gap:6px;padding:8px;border:1px dashed var(--dsw-alias-border-l2);border-radius:8px}
@@ -895,6 +901,33 @@ window.__ModuleLoader__.load({
         flash('已建立消息通道(✉):源节点完成后会把内容交给目标节点')
       }, [mutate, workflow, flash])
 
+      const connectRetry = useCallback((fromId, toId) => {
+        if (!workflow || fromId === toId) return
+        const target = workflow.nodes.find((node) => node.id === toId)
+        if (!target) return
+        const targetPorts = nodePortsClient(target, defs)
+        const contextPort = (targetPorts.inputs || []).find((port) => port.type === 'context')
+        const exists = workflow.edges.some((edge) => edge.kind === 'retry' && edge.from.node === fromId && edge.to.node === toId)
+        if (exists) {
+          flash('这两个节点之间已经有重试回边')
+          return
+        }
+        mutate((draft) => {
+          draft.edges.push({
+            id: uid('edge'),
+            from: { node: fromId, port: '' },
+            to: { node: toId, port: contextPort ? contextPort.name : '' },
+            kind: 'retry',
+            condition: null,
+            fork: false,
+            passContext: Boolean(contextPort),
+            rounds: 2,
+          })
+          return draft
+        })
+        flash('已建立重试回边(↻):条件成立时目标节点会重跑,最多 2 轮')
+      }, [mutate, workflow, flash])
+
       const exportTeam = useCallback(async () => {
         if (!workflow) return
         try {
@@ -1079,6 +1112,7 @@ window.__ModuleLoader__.load({
                 onConnect: connect,
                 onConnectCouncil: connectCouncil,
                 onConnectMessage: connectMessage,
+                onConnectRetry: connectRetry,
                 onOpenDefinition: (node) => {
                   if (!node.ref) {
                     flash('这个节点还没有绑定 agent / team,先在右侧检查器里选择')
@@ -1435,6 +1469,19 @@ window.__ModuleLoader__.load({
           return
         }
         if (event.button !== 0) return
+        const retryHandleEl = event.target.closest ? event.target.closest('[data-retry-handle]') : null
+        if (retryHandleEl) {
+          const fromId = retryHandleEl.getAttribute('data-retry-handle')
+          const fromNode = nodeById.get(fromId)
+          const fromGeo = geometry.get(fromId)
+          const anchor = fromNode && fromGeo
+            ? { x: fromNode.position.x + fromGeo.width / 2, y: fromNode.position.y }
+            : screenToWorld(event.clientX, event.clientY)
+          drag.current = { mode: 'retry', from: fromId, anchor }
+          setLink({ dir: 'retry', anchor, cursor: screenToWorld(event.clientX, event.clientY) })
+          capturePointer(canvasRef.current, event.pointerId)
+          return
+        }
         const msgHandleEl = event.target.closest ? event.target.closest('[data-message-handle]') : null
         if (msgHandleEl) {
           const fromId = msgHandleEl.getAttribute('data-message-handle')
@@ -1520,6 +1567,8 @@ window.__ModuleLoader__.load({
           setLink({ dir: 'council', anchor: state.anchor, cursor: screenToWorld(event.clientX, event.clientY) })
         } else if (state.mode === 'message') {
           setLink({ dir: 'message', anchor: state.anchor, cursor: screenToWorld(event.clientX, event.clientY) })
+        } else if (state.mode === 'retry') {
+          setLink({ dir: 'retry', anchor: state.anchor, cursor: screenToWorld(event.clientX, event.clientY) })
         }
       }
 
@@ -1564,6 +1613,18 @@ window.__ModuleLoader__.load({
         const state = drag.current
         drag.current = null
         setPanning(false)
+        if (state && state.mode === 'retry') {
+          const nodeEl = document.elementsFromPoint(event.clientX, event.clientY)
+            .map((el) => (el.closest ? el.closest('[data-node-id]') : null))
+            .find(Boolean)
+          if (nodeEl) {
+            const toId = nodeEl.getAttribute('data-node-id')
+            const target = nodeById.get(toId)
+            if (toId !== state.from && target) props.onConnectRetry(state.from, toId)
+          }
+          setLink(null)
+          return
+        }
         if (state && state.mode === 'message') {
           const nodeEl = document.elementsFromPoint(event.clientX, event.clientY)
             .map((el) => (el.closest ? el.closest('[data-node-id]') : null))
@@ -1644,7 +1705,7 @@ window.__ModuleLoader__.load({
         const fromNode = nodeById.get(edge.from.node)
         const toNode = nodeById.get(edge.to.node)
         if (!fromNode || !toNode) continue
-        if (edge.kind === 'interaction' || edge.kind === 'message') {
+        if (edge.kind === 'interaction' || edge.kind === 'message' || edge.kind === 'retry') {
           const fromGeo = geometry.get(fromNode.id)
           const toGeo = geometry.get(toNode.id)
           const from = { x: fromNode.position.x + fromGeo.width / 2, y: fromNode.position.y }
@@ -1704,7 +1765,7 @@ window.__ModuleLoader__.load({
           h('svg', { className: 'nr-edges', width: 1, height: 1 },
             edgeElements,
             link
-              ? (link.dir === 'council' || link.dir === 'message'
+              ? (link.dir === 'council' || link.dir === 'message' || link.dir === 'retry'
                 ? h('path', {
                   className: `nr-edge ${link.dir}`,
                   d: `M ${link.anchor.x} ${link.anchor.y} L ${link.cursor.x} ${link.cursor.y}`,
@@ -1757,13 +1818,20 @@ window.__ModuleLoader__.load({
         },
         h('div', { className: 'nr-node-head', style: { background: `color-mix(in srgb, ${meta.color} 12%, transparent)` } },
           h('span', { className: 'nr-node-kind', style: { color: meta.color, background: `color-mix(in srgb, ${meta.color} 18%, transparent)` } }, meta.label),
-          h('span', { className: 'nr-node-name', title: node.name, style: { paddingRight: node.type === 'agent' || node.type === 'team' ? 112 : 22 } }, node.name || node.id),
+          h('span', { className: 'nr-node-name', title: node.name, style: { paddingRight: node.type === 'agent' || node.type === 'team' ? 140 : 22 } }, node.name || node.id),
           node.type === 'agent' || node.type === 'team'
             ? h('span', {
               className: 'nr-message-handle',
               'data-message-handle': node.id,
               title: '拖到另一个节点,建立单向消息通道',
             }, '✉')
+            : null,
+          node.type === 'agent' || node.type === 'team'
+            ? h('span', {
+              className: 'nr-retry-handle',
+              'data-retry-handle': node.id,
+              title: '拖到上游节点:裁决不通过时回边重跑',
+            }, '↻')
             : null,
           node.type === 'agent'
             ? h('span', {
@@ -2038,6 +2106,29 @@ window.__ModuleLoader__.load({
       const { edge, workflow, defs } = props
       const from = workflow.nodes.find((n) => n.id === edge.from.node)
       const to = workflow.nodes.find((n) => n.id === edge.to.node)
+      if (edge.kind === 'retry') {
+        return h(
+          React.Fragment,
+          null,
+          h('div', { className: 'nr-sec' }, '重试回边 ↻'),
+          h('div', { className: 'nr-mini' }, `${from ? from.name : edge.from.node} ↻ ${to ? to.name : edge.to.node}`),
+          h('div', { className: 'nr-mini' },
+            '源节点完成后,如果条件成立,把目标节点及其下游回滚重跑(最多到设定的轮数)。'),
+          h(Field, { label: '最多重跑' },
+            h(Select, {
+              value: String(edge.rounds || 2),
+              options: [1, 2, 3, 4, 5].map((round) => ({ value: String(round), label: `${round} 轮` })),
+              onChange: (e) => props.onUpdate({ rounds: Number(e.target.value) }),
+            })),
+          h(ConditionEditor, {
+            value: edge.condition || { kind: 'always', value: '' },
+            onChange: (condition) => props.onUpdate({ condition: condition.kind === 'always' ? null : condition }),
+          }),
+          h('div', { className: 'nr-mini' },
+            edge.to.port ? `源节点的输出会写入目标节点的 ${edge.to.port} 端口(重跑那轮生效)。` : '源节点的输出只作为触发,不写入端口。'),
+          h(Btn, { variant: 'danger', onClick: props.onRemove }, '删除重试回边'),
+        )
+      }
       if (edge.kind === 'message') {
         return h(
           React.Fragment,
@@ -2104,6 +2195,14 @@ window.__ModuleLoader__.load({
           }),
           h('span', { className: 'nr-item-name' }, '按元素拆分执行'),
           fromPort ? h('span', { className: 'nr-mini' }, fromPort.type) : null),
+        h('label', { className: 'nr-item', style: { cursor: 'pointer' } },
+          h('input', {
+            type: 'checkbox',
+            checked: Boolean(edge.passContext),
+            onChange: (e) => props.onUpdate({ passContext: e.target.checked }),
+          }),
+          h('span', { className: 'nr-item-name' }, '向下一节点传递上下文'),
+          h('span', { className: 'nr-mini' }, 'context')),
         h('div', { className: 'nr-mini' },
           forkable
             ? '勾选后,下游节点会按这个输出的每个元素各执行一次(目录会按其中每个文件拆分),结果汇总成数组。'

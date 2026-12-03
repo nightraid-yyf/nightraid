@@ -279,8 +279,8 @@ export function normalizeEdge(raw, errors) {
   const src = isObject(raw) ? raw : {}
   const from = isObject(src.from) ? src.from : {}
   const to = isObject(src.to) ? src.to : {}
-  const kind = src.kind === 'interaction' ? 'interaction' : src.kind === 'message' ? 'message' : 'data'
-  const relayed = kind !== 'data'
+  const kind = src.kind === 'interaction' ? 'interaction' : src.kind === 'message' ? 'message' : src.kind === 'retry' ? 'retry' : 'data'
+  const relayed = kind === 'interaction' || kind === 'message'
   return {
     id: cleanId(src.id) || createId('edge'),
     from: { node: str(from.node, ''), port: relayed ? '' : str(from.port, '') },
@@ -289,7 +289,8 @@ export function normalizeEdge(raw, errors) {
     condition: relayed ? null : (src.condition ? normalizeCondition(src.condition, errors) : null),
     fork: relayed ? false : Boolean(src.fork),
     deliver: src.deliver === 'request' ? 'request' : 'output',
-    rounds: clampInt(src.rounds ?? 2, 1, 6, 2),
+    passContext: Boolean(src.passContext),
+    rounds: clampInt(src.rounds ?? (kind === 'retry' ? 2 : 2), 1, 6, 2),
     judge: cleanId(src.judge),
   }
 }
