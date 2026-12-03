@@ -47,7 +47,7 @@ const EXAMPLES = [
   {
     id: 'problem-analysis',
     name: '问题分析:拆解 → 逐个解决 → 评审团裁决 → 重解',
-    description: '问题文本与上下文一起进入;拆成子问题列表后逐个独立解决;三方评审团(正反双方 + 审判长)裁决,未解决时通过回边把裁决意见交回解决节点重跑,最多 2 轮。',
+    description: '问题文本与上下文一起进入;拆成子问题列表后逐个独立解决;三方评审团(正反双方 + 审判长)裁决,未解决的 fail 分支直接连回解决节点,把裁决意见当上下文重跑,最多 2 轮。',
     features: ['上下文输入', '拆分', '评审团', '回边重试'],
     async build(ops) {
       const splitter = await ensureAgent(ops, '问题拆解员', {
@@ -111,7 +111,7 @@ const EXAMPLES = [
       const proNode = { id: uid('agent'), type: 'agent', name: '正方评审', position: { x: 1300, y: 60 }, ref: pro.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } }
       const conNode = { id: uid('agent'), type: 'agent', name: '反方评审', position: { x: 1300, y: 440 }, ref: con.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } }
       const chiefNode = { id: uid('agent'), type: 'agent', name: '审判长', position: { x: 1300, y: 250 }, ref: chief.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } }
-      const condNode = { id: uid('condition'), type: 'condition', name: '未解决?', position: { x: 1620, y: 250 }, test: { kind: 'contains', value: '未解决' } }
+      const condNode = { id: uid('condition'), type: 'condition', name: '未解决?', position: { x: 1620, y: 250 }, test: { kind: 'regex', value: '^未解决' } }
       const output = { id: uid('output'), type: 'output', name: '结论', position: { x: 1940, y: 260 }, fields: [PORT('text')], targetDir: '', naming: 'run' }
 
       const edge = (from, fromPort, to, toPort, extra) => ({
@@ -145,16 +145,17 @@ const EXAMPLES = [
           edge(chiefNode.id, 'verdict', condNode.id, 'in'),
           edge(condNode.id, 'pass', output.id, 'text'),
           edge(condNode.id, 'fail', output.id, 'text'),
-          // Bounded back edge: an unsolved verdict rolls the solver (and its
-          // downstream) back and hands the verdict over as extra context.
+          // The "未解决" branch loops back to the solver as a bounded retry:
+          // the failed verdict is handed over as extra context, then the
+          // solver and everything after it run again (at most 2 rounds).
           {
             id: uid('edge'),
-            from: { node: chiefNode.id, port: 'verdict' },
+            from: { node: condNode.id, port: 'fail' },
             to: { node: solveNode.id, port: 'context' },
             kind: 'retry',
             rounds: 2,
-            condition: { kind: 'contains', value: '未解决' },
-            passContext: true,
+            condition: null,
+            passContext: false,
           },
         ],
       })

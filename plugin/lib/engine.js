@@ -387,7 +387,7 @@ export function createEngine({ store, settings, ctx }) {
         }
         run.retries[edge.id] = used + 1
         run.retries.__total = (run.retries.__total || 0) + 1
-        const value = stringifyValue((source.outputs && (source.outputs.text ?? Object.values(source.outputs)[0])) ?? '')
+        const value = stringifyValue(retryValue(edge, source) ?? '')
         run.edges[edge.id] = { taken: true, value }
         const affected = rollback(run, edge.to.node, outgoing, edgeById, remaining)
         pushLog(run, edge.from.node, 'warn', `未通过裁决,回边重试(第 ${used + 1} 轮):${[...affected].map((id) => (run.nodes[id] || {}).name || id).join('、')}`)
@@ -407,13 +407,21 @@ export function createEngine({ store, settings, ctx }) {
 
   /** Whether a retry edge should fire for its finished source. */
   function retryWants(run, edge, source) {
+    const value = retryValue(edge, source)
+    if (value === undefined) return false
     if (!edge.condition) return true
-    const value = source.outputs && (source.outputs.text ?? Object.values(source.outputs)[0])
     try {
       return evaluateCondition(edge.condition, value)
     } catch {
       return false
     }
+  }
+
+  /** The value a retry edge carries: its own source port, else the text port. */
+  function retryValue(edge, source) {
+    const outputs = (source && source.outputs) || {}
+    if (edge.from && edge.from.port) return outputs[edge.from.port]
+    return outputs.text !== undefined ? outputs.text : Object.values(outputs)[0]
   }
 
   /**
