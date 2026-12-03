@@ -22,7 +22,8 @@
   ],
   "dsh": {
     "bundle": {
-      "patch": "./cordis.patch.yml"
+      "patch": "./cordis.patch.yml",
+      "listedByDefault": true
     },
     "client": {
       "platform": "web",

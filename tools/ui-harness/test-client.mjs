@@ -178,6 +178,65 @@ if (editButtons.length > 0) {
   check('agent editor modal opens', false, 'no edit button found')
 }
 
+// ---- exit affordances: the editor must always offer a way back to DSH
+check('exit button is rendered', Boolean(overlayHost.querySelector('.nr-exit')), overlayHost.querySelector('.nr-exit')?.textContent || '')
+
+// Close the dialog first so Esc reaches the panel.
+const dialogBackdrop = overlayHost.querySelector('.nr-modal-back')
+if (dialogBackdrop) {
+  const closeButton = Array.from(dialogBackdrop.querySelectorAll('button')).find((button) => button.textContent === '取消')
+  if (closeButton) {
+    await act(async () => {
+      closeButton.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
+    })
+  }
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  })
+}
+check('dialog closed before exit tests', !overlayHost.querySelector('.nr-modal-back'))
+
+const exitButton = overlayHost.querySelector('.nr-exit')
+await act(async () => {
+  exitButton.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
+})
+await act(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 20))
+})
+check('exit button returns to DSH (panel unmounts)', overlayHost.innerHTML === '')
+
+// Reopen through the launcher, then leave with Escape.
+await act(async () => {
+  container.querySelector('button').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
+})
+await act(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 40))
+})
+check('launcher reopens the editor', overlayHost.innerHTML.includes('Nightriad 编排器'))
+await act(async () => {
+  dom.window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+})
+await act(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 20))
+})
+check('Escape returns to DSH', overlayHost.innerHTML === '')
+
+// Reopen once more and leave by clicking the dimmed backdrop.
+await act(async () => {
+  container.querySelector('button').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
+})
+await act(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 40))
+})
+const backdrop = overlayHost.querySelector('.nr-backdrop')
+await act(async () => {
+  backdrop.dispatchEvent(new dom.window.MouseEvent('pointerdown', { bubbles: true }))
+})
+await act(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 20))
+})
+check('backdrop click returns to DSH', overlayHost.innerHTML === '')
+
 const failed = results.filter((result) => !result.ok)
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`)
 console.log(`fetch calls: ${calls.length}`)

@@ -17,6 +17,8 @@ window.__ModuleLoader__.load({
 
     const listeners = new Set()
     const ui = { open: false }
+    /** Number of nested dialogs; Esc closes the innermost one, not the editor. */
+    let dialogDepth = 0
     const emit = () => {
       for (const fn of listeners) fn()
     }
@@ -222,10 +224,19 @@ window.__ModuleLoader__.load({
     // ---------------------------------------------------------------- styles
 
     const CSS = `
+      .nr-backdrop{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+        background:rgba(15,23,42,.38);pointer-events:auto;z-index:40;padding:16px;box-sizing:border-box}
       .nr-root{--nr-agent:var(--dsw-alias-brand-primary);--nr-team:#8b5cf6;--nr-input:#0f9d58;--nr-output:#d97706;--nr-cond:#64748b;
-        position:fixed;inset:0;display:flex;flex-direction:column;background:var(--dsw-alias-bg-base);
-        color:var(--dsw-alias-label-primary);font-size:13px;pointer-events:auto;z-index:40}
-      .nr-top{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1)}
+        position:relative;display:flex;flex-direction:column;background:var(--dsw-alias-bg-base);
+        color:var(--dsw-alias-label-primary);font-size:13px;pointer-events:auto;
+        width:min(1560px,96vw);height:min(1040px,92vh);border-radius:12px;overflow:hidden;
+        border:1px solid var(--dsw-alias-border-l2);box-shadow:0 24px 64px rgba(0,0,0,.32)}
+      .nr-top{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 12px;
+        border-bottom:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1)}
+      .nr-exit{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;
+        border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);
+        color:var(--dsw-alias-label-primary);cursor:pointer;font-size:12px;font-weight:600;flex:none}
+      .nr-exit:hover{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-brand-primary)}
       .nr-title{font-weight:600;font-size:13px;margin-right:4px;white-space:nowrap}
       .nr-spacer{flex:1}
       .nr-btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;
@@ -363,16 +374,21 @@ window.__ModuleLoader__.load({
     function Modal(props) {
       const bodyRef = useRef(null)
       useEffect(() => {
+        dialogDepth += 1
         const onKey = (event) => {
           if (event.key === 'Escape') {
             event.stopPropagation()
+            event.preventDefault()
             props.onClose()
           }
         }
         window.addEventListener('keydown', onKey, true)
         const focusable = bodyRef.current && bodyRef.current.querySelector('input, textarea, select, button')
         if (focusable) focusable.focus()
-        return () => window.removeEventListener('keydown', onKey, true)
+        return () => {
+          dialogDepth = Math.max(0, dialogDepth - 1)
+          window.removeEventListener('keydown', onKey, true)
+        }
       }, [props.onClose])
       return h(
         'div',
@@ -482,16 +498,26 @@ window.__ModuleLoader__.load({
       const open = useOpen()
       useEffect(() => {
         if (!open) return undefined
+        // Capture phase: the shell's own shortcut handling must not swallow Esc.
         const onKey = (event) => {
-          if (event.key === 'Escape') setOpen(false)
+          if (event.key !== 'Escape') return
+          if (dialogDepth > 0) return
+          event.preventDefault()
+          event.stopPropagation()
+          setOpen(false)
         }
-        window.addEventListener('keydown', onKey)
-        return () => window.removeEventListener('keydown', onKey)
+        window.addEventListener('keydown', onKey, true)
+        return () => window.removeEventListener('keydown', onKey, true)
       }, [open])
       if (!open) return null
       return h(
         'div',
-        { style: { position: 'fixed', inset: 0, pointerEvents: 'auto' } },
+        {
+          className: 'nr-backdrop',
+          onPointerDown: (event) => {
+            if (event.target === event.currentTarget) setOpen(false)
+          },
+        },
         h('style', null, CSS),
         h(Orchestrator, { onClose: () => setOpen(false) }),
       )
@@ -895,8 +921,10 @@ window.__ModuleLoader__.load({
 
       if (!catalog) {
         return h('div', { className: 'nr-root' },
-          h('div', { className: 'nr-top' }, h('span', { className: 'nr-title' }, 'Nightriad 编排器'), h('span', { className: 'nr-spacer' }),
-            h(Btn, { variant: 'ghost', onClick: props.onClose }, '关闭')),
+          h('div', { className: 'nr-top' },
+            h('button', { type: 'button', className: 'nr-exit', onClick: props.onClose, title: '返回 DSH(Esc)' }, '← 返回 DSH'),
+            h('span', { className: 'nr-title' }, 'Nightriad 编排器'),
+            h('span', { className: 'nr-spacer' })),
           h('div', { style: { padding: 24 } }, error ? h('div', { className: 'nr-banner' }, error) : '加载中…'))
       }
 
@@ -1089,6 +1117,12 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         { className: 'nr-top' },
+        h('button', {
+          type: 'button',
+          className: 'nr-exit',
+          onClick: props.onClose,
+          title: '返回 DSH(Esc)',
+        }, '← 返回 DSH'),
         h('span', { className: 'nr-title' }, 'Nightriad 编排器'),
         catalog.workflows.length > 0
           ? h(Select, {
@@ -1184,7 +1218,8 @@ window.__ModuleLoader__.load({
         h('div', { style: { marginTop: 'auto' } },
           h('div', { className: 'nr-sec' }, '操作提示'),
           h('div', { className: 'nr-empty' },
-            h('div', null, '空格区域拖拽 = 平移,滚轮 = 缩放'),
+            h('div', null, 'Esc 或点窗口外空白 = 返回 DSH'),
+            h('div', null, '空白区域拖拽 = 平移,滚轮 = 缩放'),
             h('div', null, '拖端口画线,Delete 删除选中'),
             h('div', null, 'Ctrl+Z 撤销,双击节点看定义'),
             workflow ? h('div', { style: { marginTop: 6 } }, `${workflow.nodes.length} 节点 / ${workflow.edges.length} 条边`) : null),
