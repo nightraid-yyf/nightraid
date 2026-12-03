@@ -10,7 +10,7 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import crypto from 'node:crypto'
 
-const PREFIX = '/nightriad/api'
+const PREFIX = '/nightraid/api'
 const MAX_BODY = 28 * 1024 * 1024
 const MAX_UPLOAD = 20 * 1024 * 1024
 const MEDIA_TYPES = {

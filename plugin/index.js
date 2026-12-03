@@ -1,5 +1,5 @@
 /**
- * Host half of @local/nightriad-orchestrator.
+ * Host half of @local/nightraid-orchestrator.
  *
  * Registers the HTTP API the canvas talks to and the agent tool that exposes
  * the same operations. Every operation lives in `lib/` and is called from both
@@ -21,14 +21,14 @@ export function apply(ctx, config) {
   const engine = createEngine({ store, settings, ctx })
   const ops = createOperations({ store, engine })
 
-  ctx.effect(() => registerApi(ctx, { ops }), 'nightriad-api')
-  ctx.effect(() => registerTools(ctx, { ops }), 'nightriad-tools')
-  ctx.effect(() => registerCommands(ctx, { ops, settings }), 'nightriad-commands')
+  ctx.effect(() => registerApi(ctx, { ops }), 'nightraid-api')
+  ctx.effect(() => registerTools(ctx, { ops }), 'nightraid-tools')
+  ctx.effect(() => registerCommands(ctx, { ops, settings }), 'nightraid-commands')
   ctx.effect(
     () => () => {
       engine.dispose()
     },
-    'nightriad-engine',
+    'nightraid-engine',
   )
 }
 
@@ -39,8 +39,8 @@ function normalizeConfig(config) {
     dataDir: typeof raw.dataDir === 'string' && raw.dataDir.trim()
       ? raw.dataDir.trim()
       : home
-        ? path.join(home, 'nightriad')
-        : path.join(process.cwd(), '.nightriad'),
+        ? path.join(home, 'nightraid')
+        : path.join(process.cwd(), '.nightraid'),
     maxParallel: clampNumber(raw.maxParallel, 1, 16, 4),
     callTimeoutMs: clampNumber(raw.callTimeoutMs, 5000, 900000, 180000),
     commandTimeoutMs: clampNumber(raw.commandTimeoutMs, 10000, 900000, 300000),

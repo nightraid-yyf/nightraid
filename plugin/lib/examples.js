@@ -294,13 +294,13 @@ const EXAMPLES = [
   {
     id: 'message',
     name: '消息转交:侦察 → 处置',
-    description: '侦察员用 <nightriad:send> 把线索直接交给处置员;处置员等它完成再执行。',
+    description: '侦察员用 <nightraid:send> 把线索直接交给处置员;处置员等它完成再执行。',
     features: ['消息边', '显式转交'],
     async build(ops) {
       const scout = await ensureAgent(ops, '侦察员', {
         name: '侦察员',
         goal: '判断目标是否存在高危入口,并把结论转交给处置员。',
-        systemPrompt: '你是侦察员。若发现高危入口,用 <nightriad:send to="处置员">线索</nightriad:send> 交给处置员,然后输出一句话结论。',
+        systemPrompt: '你是侦察员。若发现高危入口,用 <nightraid:send to="处置员">线索</nightraid:send> 交给处置员,然后输出一句话结论。',
         inputs: [PORT('target')],
         outputs: [PORT('text')],
         outputFormat: 'text',

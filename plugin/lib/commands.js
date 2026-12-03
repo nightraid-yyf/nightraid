@@ -5,7 +5,7 @@
  * workflow's first required input (or a JSON object for multi-input graphs),
  * waits for the run, and reports the result in the chat.
  */
-const NAMES = ['orchestrator', 'nightriad', 'nightraid', 'nr']
+const NAMES = ['orchestrator', 'nightraid', 'nr']
 const MENU_TTL_MS = 15 * 60 * 1000
 /** sessionId -> the numbering most recently shown, so a numeric pick resolves. */
 const menus = new Map()
@@ -236,7 +236,7 @@ function appendChatReply(ctx, agent, text, defaults) {
     if (insideTurn) return null
 
     const turn = lastTurn + 1
-    const provider = (defaults && defaults.provider) || 'nightriad'
+    const provider = (defaults && defaults.provider) || 'nightraid'
     const model = (defaults && defaults.model) || 'orchestrator'
     session.append('turn/start', { turn })
     session.append('step/start', { turn, step: 1 })
@@ -245,7 +245,7 @@ function appendChatReply(ctx, agent, text, defaults) {
       step: 1,
       message: {
         role: 'assistant',
-        id: `msg-nightriad-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+        id: `msg-nightraid-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
         content: [{ type: 'text', text }],
         source: { kind: 'model', provider, model },
       },

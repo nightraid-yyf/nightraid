@@ -4,13 +4,13 @@
  * One tool with an `action` parameter keeps the surface small: the model
  * manages definitions and runs workflows without learning a dozen names.
  */
-const TOOL_NAME = 'nightriad_orchestrator'
+const TOOL_NAME = 'nightraid_orchestrator'
 
 export function registerTools(ctx, { ops }) {
   const dispose = ctx.tools.register({
     name: TOOL_NAME,
     description:
-      'Author and run Nightriad orchestration graphs. An agent definition has goal, systemPrompt, ports and an optional model; ' +
+      'Author and run Nightraid orchestration graphs. An agent definition has goal, systemPrompt, ports and an optional model; ' +
       'a team groups agents with a collaboration pattern (sequential/parallel/supervisor/debate); ' +
       'a workflow is a graph of input, agent, team, condition and output nodes connected by edges. ' +
       'Edges may carry a declarative condition (contains/equals/regex/json-path), so a branch only runs when its data matches. ' +

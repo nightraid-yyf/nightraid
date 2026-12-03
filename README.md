@@ -1,16 +1,16 @@
-# Nightriad
+# Nightraid
 
 本仓库包含两部分:
 
-1. **`plugin/` — Nightriad 编排器**:一个已完成、可安装的 DSH 插件,在 ComfyUI 风格的画布上
+1. **`plugin/` — Nightraid 编排器**:一个已完成、可安装的 DSH 插件,在 ComfyUI 风格的画布上
    定义并运行 agent / team / workflow 图。这是目前唯一可用的代码。
-2. **设计资料** — 面向漏洞挖掘的 Nightriad 工具本身仍在设计阶段(见 `docs/`)。
+2. **设计资料** — 面向漏洞挖掘的 Nightraid 工具本身仍在设计阶段(见 `docs/`)。
 
 > 名称由来:night raid(夜间突袭)+ triad(三位一体:planner / worker / evidence)。
 
 ## 先澄清一件事
 
-Nightriad 的长期目标是"给定攻击范围,自主完成侦察 → 探测 → 验证"的漏洞挖掘工具,并参考
+Nightraid 的长期目标是"给定攻击范围,自主完成侦察 → 探测 → 验证"的漏洞挖掘工具,并参考
 [ARTEX](https://github.com/BaaRai/ARTEX) 的双图架构与证据门槛。
 
 **但现在这个插件不是漏洞挖掘引擎**,它是一个通用的图式 Agent 编排器:
@@ -33,7 +33,7 @@ Nightriad 的长期目标是"给定攻击范围,自主完成侦察 → 探测 �
 - **Workflow**:输入 / Agent / Team / 条件 / 输出五类节点 + 连线;自动保存。
 - **交互边(⇄)**:把多个 agent 连成评审团,按轮次互相看意见,可指定裁决者给出结论。
 - **消息边(✉)**:单向转交——源节点完成后把整段输出交给目标节点,或由源节点用
-  `<nightriad:send to="…">…</nightriad:send>` 自己决定发什么、发给谁。
+  `<nightraid:send to="…">…</nightraid:send>` 自己决定发什么、发给谁。
 
 **端口类型**
 
@@ -69,19 +69,19 @@ Team、工作流复用为 Team、消息转交、评审团、输出落盘),一键
 
 **让 agent 自己建图**
 
-插件注册了工具 `nightriad_orchestrator`,与画布共用同一套操作,支持
+插件注册了工具 `nightraid_orchestrator`,与画布共用同一套操作,支持
 `list / get / create / update / delete / duplicate / validate / run / status / cancel / models / export_team / examples / create_example`。
 
 **在会话里直接运行**
 
-对话输入框里用 `/orchestrator <工作流> <内容>`(别名 `/nightriad`、`/nightraid`、`/nr`),内容会作为该工作流的输入;
+对话输入框里用 `/orchestrator <工作流> <内容>`(别名 `/nightraid`、`/nr`),内容会作为该工作流的输入;
 `/orchestrator list` 列出可用工作流。命令等待运行结束后把结果贴回对话。
 
 ## 目录
 
 ```
-nightriad/
-├─ plugin/                 DSH 插件 @local/nightriad-orchestrator(可安装)
+nightraid/
+├─ plugin/                 DSH 插件 @local/nightraid-orchestrator(可安装)
 │  ├─ index.js             Host 半:装配 store / engine / api / tools
 │  ├─ client.js            浏览器半:画布、节点、检查器、运行面板
 │  ├─ lib/                 校验、图算法、存储、执行引擎、HTTP API、agent 工具
@@ -91,14 +91,14 @@ nightriad/
 │  ├─ lessons-from-artex.md   从 ARTEX 提炼的设计思想(设计参考,非已实现)
 │  ├─ dsh-plugin-notes.md     DSH 插件机制调研
 │  ├─ orchestrator-design.md  编排插件设计(数据模型 / 执行语义 / 界面)
-│  └─ design.md               Nightriad 自身架构(演进中)
+│  └─ design.md               Nightraid 自身架构(演进中)
 ├─ tools/                  本地验证脚本(API 测试、jsdom UI 冒烟、asar 读取)
 └─ ../ComfyUI、../ComfyUI_frontend  ComfyUI 参考实现(仅本地参考,不在本仓库内)
 ```
 
 ## 安装
 
-侧边栏「插件」页 → 添加插件 → 选择本地目录 `nightriad/plugin`;
+侧边栏「插件」页 → 添加插件 → 选择本地目录 `nightraid/plugin`;
 或让会话里的 agent 执行 `plugin_manager` 的 `install_bundle`,目标填该目录绝对路径。
 
 安装后,**侧边栏面板列表**(与「插件」「自动化任务」并列)多一个「编排器」图标
@@ -107,7 +107,7 @@ nightriad/
 
 ## 数据
 
-默认写在当前 profile 目录下的 `.nightriad/`(检查器底部会显示实际路径):
+默认写在当前 profile 目录下的 `.nightraid/`(检查器底部会显示实际路径):
 
 ```
 agents/  teams/  workflows/  runs/  uploads/
@@ -135,4 +135,4 @@ agents/  teams/  workflows/  runs/  uploads/
 - [编排插件设计](docs/orchestrator-design.md)
 - [从 ARTEX 提炼的设计思想](docs/lessons-from-artex.md)(设计参考)
 - [DSH 插件机制调研](docs/dsh-plugin-notes.md)
-- [Nightriad 架构设计](docs/design.md)(演进中)
+- [Nightraid 架构设计](docs/design.md)(演进中)

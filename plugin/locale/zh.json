@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Nightriad 编排器",
+    "title": "Nightraid 编排器",
     "description": "在 ComfyUI 风格画布上连线定义 agent、team 与 workflow，并由宿主直接执行。",
     "detail": "docs/DETAIL.md"
   }

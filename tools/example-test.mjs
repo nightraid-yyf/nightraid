@@ -4,7 +4,7 @@
  *
  * Usage: node example-test.mjs [baseUrl]
  */
-const BASE = (process.argv[2] || 'http://127.0.0.1:60652') + '/nightriad/api'
+const BASE = (process.argv[2] || 'http://127.0.0.1:60652') + '/nightraid/api'
 
 const results = []
 function check(name, ok, detail = '') {

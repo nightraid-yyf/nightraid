@@ -1,6 +1,6 @@
-# Nightriad Orchestrator（图式 Agent 编排插件）设计
+# Nightraid Orchestrator（图式 Agent 编排插件）设计
 
-> 形态:DSH 插件包 `@local/nightriad-orchestrator`(Host 半 + 浏览器半)。
+> 形态:DSH 插件包 `@local/nightraid-orchestrator`(Host 半 + 浏览器半)。
 > 界面:ComfyUI 式无限画布,拖拽节点、端口连线、条件路由。
 
 ## 1. 为什么是"图"
@@ -26,7 +26,7 @@ ARTEX 的核心经验是:**把流程显式化,让执行可中断、可恢复、�
 └────────┼──────────────────────────────────────────────────────────────────┘
          │ fetch(同源 HTTP,JSON)
 ┌────────▼──────────────────────── Host 半(Node,ESM) ─────────────────────┐
-│  api.js     HTTP 路由 /nightriad/api/*                                     │
+│  api.js     HTTP 路由 /nightraid/api/*                                     │
 │  store.js   JSON 文件存储(原子写、目录分层、损坏隔离)                     │
 │  model.js   定义校验与归一化(端口类型、必填项、引用完整性)                 │
 │  graph.js   图算法:环检测、拓扑序、端口解析、条件求值                      │
@@ -175,7 +175,7 @@ ComfyUI 的可用性来自三件事:**无限画布 + 端口语义 + 检查器**�
 
 ## 6. 存储与配置
 
-- 默认目录:`$DSH_HOME/nightriad`(可用插件配置 `dataDir` 覆盖)。
+- 默认目录:`$DSH_HOME/nightraid`(可用插件配置 `dataDir` 覆盖)。
 - 原子写:写临时文件 + rename;读失败隔离为"跳过并报告",不让一个坏文件毁掉整个面板。
 - 图文件可提交进仓库(纯 JSON),便于团队共享。
 

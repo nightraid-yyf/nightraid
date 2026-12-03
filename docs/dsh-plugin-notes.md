@@ -1,7 +1,7 @@
 # DSH 插件机制调研笔记
 
 > 依据:本机 DSH 0.2.2-rc.1 运行时(asar 归档)与 `~/.dsh/profiles/desktop/` 实际配置。
-> 目的:确定 Nightriad 作为 DSH 插件可行的形态与边界。
+> 目的:确定 Nightraid 作为 DSH 插件可行的形态与边界。
 
 ## 1. 运行时构成
 
@@ -75,7 +75,7 @@ export function apply(ctx, config) {
 2. 手工:npm 包装进 profile 依赖 + 写 `dsh.profile.bundles` + 提供 patch 文件。
 3. 直接改 `cordis.patch.yml` 插入条目(适合本地开发,`!!js` 表达式可用)。
 
-## 4. 对 Nightriad 的约束与选项
+## 4. 对 Nightraid 的约束与选项
 
 **硬约束**:插件的入口必须是 JS(ESM),由 Cordis loader 加载。Rust 不能直接被 loader 加载。
 
@@ -95,6 +95,6 @@ ARTEX 的"planner/worker 事件循环"在 DSH 里可以直接落到 **subagent +
 
 ## 5. 待确认的设计分叉
 
-1. Nightriad 是"能力型"(DSH 当大脑,Nightriad 给工具/状态/证据/技能)还是"引擎型"(自带 planner/worker)?
+1. Nightraid 是"能力型"(DSH 当大脑,Nightraid 给工具/状态/证据/技能)还是"引擎型"(自带 planner/worker)?
 2. Rust 接入用 A(子进程)还是 B(MCP)?
 3. 目标对象:二进制、源码、还是两者;MVP 先做哪个?

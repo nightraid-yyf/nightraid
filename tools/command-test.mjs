@@ -7,7 +7,7 @@
  *
  * Usage: node command-test.mjs [baseUrl]
  */
-const BASE = (process.argv[2] || 'http://127.0.0.1:60652') + '/nightriad/api'
+const BASE = (process.argv[2] || 'http://127.0.0.1:60652') + '/nightraid/api'
 
 const results = []
 const created = { workflows: [] }
@@ -49,7 +49,7 @@ async function main() {
     },
   }
   const cleanup = registerCommands(ctx, { ops, settings: { commandTimeoutMs: 60000 } })
-  check('registers every command alias', handlers.has('orchestrator') && handlers.has('nightriad') && handlers.has('nightraid') && handlers.has('nr'))
+  check('registers every command alias', handlers.has('orchestrator') && handlers.has('nightraid') && handlers.has('nr'))
 
   const handler = handlers.get('orchestrator')
   const signal = new AbortController().signal

@@ -1324,7 +1324,7 @@ export function createEngine({ store, settings, ctx }) {
   // ------------------------------------------------------------ messages
   // Nodes can hand information to each other beyond port wiring: a message
   // edge relays the source output, and any agent may address a node at run
-  // time with a <nightriad:send to="…"> block.
+  // time with a <nightraid:send to="…"> block.
 
   function findNodeId(run, key) {
     const needle = String(key || '').trim().toLowerCase()
@@ -1782,7 +1782,7 @@ function buildSystemPrompt(agent, goal, outputFormat, channels) {
     parts.push([
       '## 转交信息',
       '如果你判断某些内容需要交给其他节点,把它写在下面的块里;这些块不会出现在你的最终输出中。',
-      '格式:<nightriad:send to="节点 ID">要转交的内容</nightriad:send>',
+      '格式:<nightraid:send to="节点 ID">要转交的内容</nightraid:send>',
       `可转交的节点:${channels.map((channel) => `${channel.name}(${channel.id})`).join('、')}`,
     ].join('\n'))
   }
@@ -1794,12 +1794,12 @@ function buildSystemPrompt(agent, goal, outputFormat, channels) {
 }
 
 /**
- * Pull `<nightriad:send to="…">…</nightriad:send>` blocks out of a reply.
+ * Pull `<nightraid:send to="…">…</nightraid:send>` blocks out of a reply.
  * The cleaned text is what downstream nodes and the output port see.
  */
 function extractSends(text) {
   const sends = []
-  const pattern = /<\s*nightriad:send\s+to\s*=\s*"([^"]+)"\s*>([\s\S]*?)<\s*\/\s*nightriad:send\s*>/gi
+  const pattern = /<\s*nightraid:send\s+to\s*=\s*"([^"]+)"\s*>([\s\S]*?)<\s*\/\s*nightraid:send\s*>/gi
   const cleaned = String(text || '')
     .replace(pattern, (match, target, content) => {
       const to = String(target || '').trim()

@@ -1,5 +1,5 @@
 /**
- * Browser half of @local/nightriad-orchestrator.
+ * Browser half of @local/nightraid-orchestrator.
  *
  * A ComfyUI-style graph editor that occupies its own main panel, like
  * Automation tasks: one icon in the sidebar panel list selects it, and the
@@ -8,13 +8,13 @@
  * canvas share one implementation.
  */
 window.__ModuleLoader__.load({
-  id: '@local/nightriad-orchestrator',
+  id: '@local/nightraid-orchestrator',
   factory(require) {
     const React = require('react')
     const h = React.createElement
     const { useState, useEffect, useRef, useMemo, useCallback } = React
 
-    const PANEL_ID = 'nightriad'
+    const PANEL_ID = 'nightraid'
     const PANEL_LABEL = '编排器'
 
     /** The sidebar label follows the page language when that is observable. */
@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
 
     // ---------------------------------------------------------------- api
 
-    const API = '/nightriad/api'
+    const API = '/nightraid/api'
     async function api(method, path, body) {
       const response = await fetch(API + path, {
         method,
@@ -513,7 +513,7 @@ window.__ModuleLoader__.load({
 
     // ---------------------------------------------------------------- panel icon
 
-    function NightriadIcon(props) {
+    function NightraidIcon(props) {
       const size = Number(props && props.size) || 18
       const active = Boolean(props && props.active)
       return h(
@@ -536,7 +536,7 @@ window.__ModuleLoader__.load({
     // ---------------------------------------------------------------- panel
 
     /** The main-panel surface: the same editor, sized by the shell. */
-    function NightriadPanel() {
+    function NightraidPanel() {
       return h('div', { className: 'nr-root' }, h('style', null, CSS), h(Orchestrator, {}))
     }
 
@@ -974,7 +974,7 @@ window.__ModuleLoader__.load({
       if (!catalog) {
         return h('div', { className: 'nr-root' },
           h('div', { className: 'nr-top' },
-            h('span', { className: 'nr-title' }, 'Nightriad 编排器'),
+            h('span', { className: 'nr-title' }, 'Nightraid 编排器'),
             h('span', { className: 'nr-spacer' })),
           h('div', { style: { padding: 24 } }, error ? h('div', { className: 'nr-banner' }, error) : '加载中…'))
       }
@@ -1227,7 +1227,7 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         { className: 'nr-top' },
-        h('span', { className: 'nr-title' }, 'Nightriad 编排器'),
+        h('span', { className: 'nr-title' }, 'Nightraid 编排器'),
         catalog.workflows.length > 0
           ? h(Select, {
             value: workflow ? workflow.id : '',
@@ -2022,7 +2022,7 @@ window.__ModuleLoader__.load({
             })),
           edge.deliver === 'request'
             ? h('div', { className: 'nr-mini' },
-              `源节点需要用 <nightriad:send to="${(to && to.id) || '节点ID'}">…</nightriad:send> 显式发送;` +
+              `源节点需要用 <nightraid:send to="${(to && to.id) || '节点ID'}">…</nightraid:send> 显式发送;` +
               '提示词里会自动列出可转交的节点。')
             : h('div', { className: 'nr-mini' }, '源节点的最终输出会原样转交;也可以同时用 send 块补充。'),
           h(Btn, { variant: 'danger', onClick: props.onRemove }, '删除消息边'),
@@ -2753,10 +2753,10 @@ window.__ModuleLoader__.load({
         // Same shape as the Automation tasks page: one main-panel key plus the
         // matching icon in the sidebar's global panel list.
         ctx.slots.inject('main', () =>
-          ctx.slots.register({ name: 'main', key: PANEL_ID }, NightriadPanel),
+          ctx.slots.register({ name: 'main', key: PANEL_ID }, NightraidPanel),
         )
         ctx.slots.inject('sidebar.panellist', () =>
-          ctx.slots.register({ name: 'sidebar.panellist', id: PANEL_ID, order: 20, label: () => panelLabel(ctx) }, NightriadIcon),
+          ctx.slots.register({ name: 'sidebar.panellist', id: PANEL_ID, order: 20, label: () => panelLabel(ctx) }, NightraidIcon),
         )
       },
     }

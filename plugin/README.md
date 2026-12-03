@@ -1,4 +1,4 @@
-# @local/nightriad-orchestrator
+# @local/nightraid-orchestrator
 
 A DSH bundle that adds a ComfyUI-style graph canvas for defining and running agent
 orchestration: **agent**, **team**, and **workflow** nodes wired by typed ports, with
@@ -18,7 +18,7 @@ conditional edges and per-element fan-out.
   others' previous answers, and an optional judge delivers the verdict.
 - Message edges (✉) — a one-way hand-over between nodes. The receiver waits for the sender and
   gets its output as a message, or the sender emits
-  `<nightriad:send to="node">…</nightriad:send>` blocks to decide what to pass and where.
+  `<nightraid:send to="node">…</nightraid:send>` blocks to decide what to pass and where.
 
 **Ports** — `text`, `json`, `number`, `list`, `image`, `file`, `dir`, `any`
 (agent and team *outputs* are `text` / `json` / `number` / `list` / `any`).
@@ -43,18 +43,18 @@ status/usage/log, and a full transcript (system prompt, input, output, reasoning
 every model call. Output nodes can write artifacts to a chosen directory
 (`.md` / `.json` / `.txt` / copied media), either into a per-run folder or with fixed names.
 
-**Command** — `/orchestrator <workflow> <text>` (alias `/nightriad`) runs a saved workflow from
+**Command** — `/orchestrator <workflow> <text>` (alias `/nightraid`) runs a saved workflow from
 the conversation and treats the composer text as its input; `/orchestrator list` lists them.
 
-**Tool** — `nightriad_orchestrator` exposes `state`, `list`, `get`, `create`, `update`,
+**Tool** — `nightraid_orchestrator` exposes `state`, `list`, `get`, `create`, `update`,
 `delete`, `duplicate`, `validate`, `run`, `status`, `cancel`, `models`, `export_team`
 over the same operations the canvas uses.
 
 ## Halves
 
 - **Host** (`index.js` + `lib/`) — JSON definitions, graph validation, the executor, one HTTP
-  route (`/nightriad/api`), uploads/media serving, and the agent tool.
-- **Client** (`client.js`) — a main panel (`main: nightriad`) plus its icon in the sidebar
+  route (`/nightraid/api`), uploads/media serving, and the agent tool.
+- **Client** (`client.js`) — a main panel (`main: nightraid`) plus its icon in the sidebar
   panel list, beside Plugins and Automation tasks. The panel holds the canvas, palette,
   inspector, and run bar.
 
@@ -77,7 +77,7 @@ list. The editor UI text itself is currently Chinese.
 
 ## Data
 
-Definitions, runs and uploads live outside the package, in `<profile>/.nightriad/`
+Definitions, runs and uploads live outside the package, in `<profile>/.nightraid/`
 (`agents/`, `teams/`, `workflows/`, `runs/`, `uploads/`); the inspector footer shows the exact
 path. Override it with the `dataDir` config on the plugin row. One JSON file per definition,
 so workflows can be committed and shared.

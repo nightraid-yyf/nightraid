@@ -1,4 +1,4 @@
-# Nightriad 编排器
+# Nightraid 编排器
 
 在 ComfyUI 风格的画布上,用拖拽与连线定义 **agent / team / workflow** 三类执行单元,并由宿主直接运行。
 A ComfyUI-style canvas for authoring and running agent, team, and workflow graphs.
@@ -101,7 +101,7 @@ agent 也能通过工具调用(`action=examples` / `action=create_example`)。
   - **整段输出**(默认):源节点的最终文本原样交给目标;
   - **仅显式转交**:源节点自行决定发什么,用下面的块:
     ```
-    <nightriad:send to="节点名称或ID">要转交的内容</nightriad:send>
+    <nightraid:send to="节点名称或ID">要转交的内容</nightraid:send>
     ```
 - 使用显式转交时,系统提示词里会自动列出这条通道可用的节点,并说明块的写法;
 - send 块会从源节点的输出里剥离,不会污染下游数据和落盘结果;
@@ -158,7 +158,7 @@ agent 也能通过工具调用(`action=examples` / `action=create_example`)。
 
 ## 在会话中运行(/orchestrator)
 
-不打开面板也能跑:在对话输入框里直接用命令。命令名有四个别名:`/orchestrator`、`/nightriad`、`/nightraid`、`/nr`。
+不打开面板也能跑:在对话输入框里直接用命令。命令名有三个别名:`/orchestrator`、`/nightraid`、`/nr`。
 
 ```
 /orchestrator                          列出工作流编号(不用写名字)
@@ -301,7 +301,7 @@ Agent / Team 的输出端口声明为数值时,会把模型回复里的数字解
 工作流、agent、team 与运行记录都是普通 JSON 文件,默认在:
 
 ```
-%USERPROFILE%\.dsh\profiles\desktop\.nightriad\
+%USERPROFILE%\.dsh\profiles\desktop\.nightraid\
 ├─ agents/      每个 agent 一份
 ├─ teams/       每个 team 一份
 ├─ workflows/   每张图一份(可直接提交进仓库共享)
@@ -318,7 +318,7 @@ Agent / Team 的输出端口声明为数值时,会把模型回复里的数字解
 
 ## 让 agent 自己建图
 
-插件注册了一个工具 `nightriad_orchestrator`,与画布共用同一套操作:
+插件注册了一个工具 `nightraid_orchestrator`,与画布共用同一套操作:
 
 ```
 action = state | list | get | create | update | delete | duplicate | validate | run | status | cancel | models

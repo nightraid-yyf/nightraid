@@ -1,4 +1,4 @@
-# Nightriad 架构设计(随讨论演进)
+# Nightraid 架构设计(随讨论演进)
 
 > 本文档随我们逐步讨论而填充。当前仅含骨架,定稿一项写一项。
 
@@ -10,7 +10,7 @@
 | 2 | 产品形态 | DSH 插件:ComfyUI 风格画布(Client 半)+ 宿主执行(Server 半) | 2026-12-02 |
 | 3 | MVP 场景 | 图式编排:agent / team / workflow 的定义、连线与运行 | 2026-12-02 |
 | 4 | 执行体 | 节点 = 带提示词的模型执行体(`ctx.llm.stream`),工具型 agent 留待后续 | 2026-12-02 |
-| 5 | 存储 | `$DSH_HOME/nightriad/` 下的 JSON 文件,一文件一定义,可进仓库 | 2026-12-02 |
+| 5 | 存储 | `$DSH_HOME/nightraid/` 下的 JSON 文件,一文件一定义,可进仓库 | 2026-12-02 |
 
 ## 1. 总体架构
 
@@ -18,7 +18,7 @@
 
 - **Host 半**负责定义存储、图校验、调度执行、HTTP API 与 agent 工具;
 - **Client 半**是画布与检查器,只通过插件自己的 HTTP 路由读写,不触碰 Harness 内部包;
-- **一条操作只实现一次**:UI 与 `nightriad_orchestrator` 工具都调用 `lib/ops.js`。
+- **一条操作只实现一次**:UI 与 `nightraid_orchestrator` 工具都调用 `lib/ops.js`。
 
 ## 2. 数据模型(双图)
 

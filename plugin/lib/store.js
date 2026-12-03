@@ -155,7 +155,7 @@ function ensureLayout(root) {
     fs.writeFileSync(
       readme,
       [
-        '# Nightriad orchestration data',
+        '# Nightraid orchestration data',
         '',
         '- `agents/` — reusable agent definitions (prompt, goal, ports, model).',
         '- `teams/` — teams composed from agents, with a collaboration pattern.',

@@ -8,7 +8,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-const BASE = (process.argv[2] || 'http://127.0.0.1:60652') + '/nightriad/api'
+const BASE = (process.argv[2] || 'http://127.0.0.1:60652') + '/nightraid/api'
 const created = { agents: [], teams: [], workflows: [] }
 const cleanupPaths = []
 const results = []
@@ -269,7 +269,7 @@ async function main() {
   check('transcript describes the attachment', Boolean(visionSession && String(visionSession.user).includes('附件')), visionSession ? 'ok' : 'missing')
 
   // ---- G. directory input: listing, pass-through, and inlined text
-  const dirPath = path.join(process.cwd(), `.nightriad-dir-test-${suffix}`)
+  const dirPath = path.join(process.cwd(), `.nightraid-dir-test-${suffix}`)
   fs.mkdirSync(dirPath, { recursive: true })
   fs.writeFileSync(path.join(dirPath, 'hello.py'), 'print("hello from directory")\n', 'utf8')
   fs.writeFileSync(path.join(dirPath, 'notes.md'), '# notes\n\ndir port works\n', 'utf8')
@@ -345,7 +345,7 @@ async function main() {
     badState.nodes.in1 && badState.nodes.in1.error)
 
   // ---- H. output nodes write artifacts to a chosen directory
-  const outDir = path.join(process.cwd(), `.nightriad-out-test-${suffix}`)
+  const outDir = path.join(process.cwd(), `.nightraid-out-test-${suffix}`)
   cleanupPaths.push(outDir)
 
   const writerFlow = await create('workflow', {
@@ -511,7 +511,7 @@ async function main() {
     emptyState.nodes.out1 && emptyState.nodes.out1.status)
 
   // A directory forks into one file per element.
-  const dirFiles = path.join(process.cwd(), `.nightriad-fork-${suffix}`)
+  const dirFiles = path.join(process.cwd(), `.nightraid-fork-${suffix}`)
   cleanupPaths.push(dirFiles)
   fs.mkdirSync(dirFiles, { recursive: true })
   fs.writeFileSync(path.join(dirFiles, 'a.txt'), 'a', 'utf8')
@@ -760,7 +760,7 @@ async function main() {
     name: `显式转交 ${suffix}`,
     nodes: [
       { id: 'in1', type: 'input', name: '输入', position: { x: 0, y: 0 }, fields: [{ name: 'topic', type: 'text', required: true }] },
-      { id: 'a1', type: 'agent', name: '转交员', position: { x: 300, y: 0 }, ref: sender2.id, overrides: { goal: '请只输出这一行,不要任何解释:<nightriad:send to="接收员">机密线索:端口 8080</nightriad:send>', systemPrompt: '', outputFormat: '' } },
+      { id: 'a1', type: 'agent', name: '转交员', position: { x: 300, y: 0 }, ref: sender2.id, overrides: { goal: '请只输出这一行,不要任何解释:<nightraid:send to="接收员">机密线索:端口 8080</nightraid:send>', systemPrompt: '', outputFormat: '' } },
       { id: 'b1', type: 'agent', name: '接收员', position: { x: 620, y: 0 }, ref: receiver2.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } },
     ],
     edges: [
@@ -781,7 +781,7 @@ async function main() {
     delivered ? String(delivered.content).slice(0, 60) : 'missing')
   const senderText = requestState.nodes.a1 && requestState.nodes.a1.outputs ? String(requestState.nodes.a1.outputs.text || '') : ''
   check('send blocks are stripped from the sender output',
-    !senderText.includes('nightriad:send'),
+    !senderText.includes('nightraid:send'),
     senderText.slice(0, 60))
 
   // ---- N. several edges into one input port

@@ -1,5 +1,5 @@
 {
-  "name": "@local/nightriad-ui-harness",
+  "name": "@local/nightraid-ui-harness",
   "private": true,
   "type": "module",
   "description": "Local smoke test: mounts the orchestrator client bundle in jsdom with real React.",

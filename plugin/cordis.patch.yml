@@ -1,6 +1,6 @@
 - insert:
-    - id: nightriad-orchestrator
-      name: '@local/nightriad-orchestrator'
+    - id: nightraid-orchestrator
+      name: '@local/nightraid-orchestrator'
       config:
         dataDir: ''
         maxParallel: 4

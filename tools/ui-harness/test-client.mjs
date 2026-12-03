@@ -1,5 +1,5 @@
 /**
- * Smoke test for the client half of @local/nightriad-orchestrator.
+ * Smoke test for the client half of @local/nightraid-orchestrator.
  *
  * It mounts the exact bundle the Web page loads into a real React tree inside
  * jsdom, stubs `fetch`, and asserts:
@@ -115,7 +115,7 @@ const state = {
     },
   ],
   defaults: { provider: 'bailian', model: 'deepseek-v4.1-flash-1017', reasoningEffort: '' },
-  dataDir: 'C:/tmp/nightriad',
+  dataDir: 'C:/tmp/nightraid',
   warnings: [],
 }
 
@@ -178,10 +178,10 @@ const check = (name, condition, detail = '') => {
 }
 
 check('registers exactly two cells', registrations.size === 2, [...registrations.keys()].join(', '))
-check('main panel registered', registrations.has('main:nightriad'))
-check('sidebar panel icon registered', registrations.has('sidebar.panellist:nightriad'))
+check('main panel registered', registrations.has('main:nightraid'))
+check('sidebar panel icon registered', registrations.has('sidebar.panellist:nightraid'))
 check('no footer/overlay registrations remain',
-  !registrations.has('sidebar.footer.action:nightriad.launcher') && !registrations.has('shell.overlay:nightriad.editor'))
+  !registrations.has('sidebar.footer.action:nightraid.launcher') && !registrations.has('shell.overlay:nightraid.editor'))
 
 // Capture the components per slot.
 const bySlot = new Map()
@@ -222,7 +222,7 @@ await act(async () => {
 })
 
 const html = host.innerHTML
-check('panel root rendered', html.includes('Nightriad 编排器'), html.slice(0, 120))
+check('panel root rendered', html.includes('Nightraid 编排器'), html.slice(0, 120))
 check('workflow loaded from API', html.includes('示例流程'))
 check('canvas nodes rendered', html.includes('nr-node') && html.includes('侦察员'))
 check('edges rendered', (html.match(/nr-edge/g) || []).length >= 2)
