@@ -150,8 +150,25 @@ const React = requireFromHere('react')
 const { createRoot } = requireFromHere('react-dom/client')
 const { act } = requireFromHere('react-dom/test-utils')
 
+const primitives = {
+  Menu: (props) => React.createElement(
+    'div',
+    { className: 'nr-stub-menu', 'data-open': props.open ? '1' : '0' },
+    props.anchor,
+    props.open
+      ? React.createElement('div', { className: 'nr-stub-menu-list' },
+        props.items.map((item) => React.createElement(
+          'button',
+          { key: item.id, type: 'button', 'data-item': item.id, onClick: () => props.onSelect(item.id) },
+          item.label)))
+      : null,
+  ),
+  IconChevronDownOutlineRegular: () => React.createElement('span', { 'aria-hidden': 'true' }, 'v'),
+}
+
 const plugin = factory((name) => {
   if (name === 'react') return React
+  if (name === '@deepseek-ai/dsh-client-ui-primitives') return primitives
   throw new Error(`unexpected require: ${name}`)
 })
 
@@ -322,6 +339,15 @@ if (runRegistration) {
     await new Promise((resolve) => setTimeout(resolve, 30))
   })
   check('workflow control defaults to off', holder.innerHTML.includes('编排器:关'))
+  const trigger = holder.querySelector('.nr-pick-trigger')
+  if (trigger) {
+    await act(async () => {
+      trigger.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+  }
   check('workflow control lists the workflows', holder.innerHTML.includes('示例流程'))
   await act(async () => { controlRoot.unmount() })
   holder.remove()
