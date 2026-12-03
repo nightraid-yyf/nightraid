@@ -1,10 +1,11 @@
 /**
  * Browser half of @local/nightriad-orchestrator.
  *
- * A ComfyUI-style graph editor: pan/zoom canvas, draggable nodes, port-to-port
- * wiring, and an inspector that edits the definitions behind each node.
- * Everything the page changes goes through the plugin's own HTTP route, so the
- * agent tool and the canvas share one implementation.
+ * A ComfyUI-style graph editor that occupies its own main panel, like
+ * Automation tasks: one icon in the sidebar panel list selects it, and the
+ * panel itself holds the canvas, inspector, and run panel. Everything the page
+ * changes goes through the plugin's own HTTP route, so the agent tool and the
+ * canvas share one implementation.
  */
 window.__ModuleLoader__.load({
   id: '@local/nightriad-orchestrator',
@@ -13,28 +14,8 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const { useState, useEffect, useRef, useMemo, useCallback } = React
 
-    // ---------------------------------------------------------------- ui state
-
-    const listeners = new Set()
-    const ui = { open: false }
-    /** Number of nested dialogs; Esc closes the innermost one, not the editor. */
-    let dialogDepth = 0
-    const emit = () => {
-      for (const fn of listeners) fn()
-    }
-    function setOpen(value) {
-      if (ui.open === value) return
-      ui.open = value
-      emit()
-    }
-    function useOpen() {
-      const [, force] = React.useReducer((n) => n + 1, 0)
-      useEffect(() => {
-        listeners.add(force)
-        return () => listeners.delete(force)
-      }, [])
-      return ui.open
-    }
+    const PANEL_ID = 'nightriad'
+    const PANEL_LABEL = '编排器'
 
     // ---------------------------------------------------------------- api
 
@@ -224,19 +205,12 @@ window.__ModuleLoader__.load({
     // ---------------------------------------------------------------- styles
 
     const CSS = `
-      .nr-backdrop{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
-        background:rgba(15,23,42,.38);pointer-events:auto;z-index:40;padding:16px;box-sizing:border-box}
       .nr-root{--nr-agent:var(--dsw-alias-brand-primary);--nr-team:#8b5cf6;--nr-input:#0f9d58;--nr-output:#d97706;--nr-cond:#64748b;
         position:relative;display:flex;flex-direction:column;background:var(--dsw-alias-bg-base);
         color:var(--dsw-alias-label-primary);font-size:13px;pointer-events:auto;
-        width:min(1560px,96vw);height:min(1040px,92vh);border-radius:12px;overflow:hidden;
-        border:1px solid var(--dsw-alias-border-l2);box-shadow:0 24px 64px rgba(0,0,0,.32)}
+        flex:1 1 auto;width:100%;height:100%;min-height:0;overflow:hidden}
       .nr-top{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 12px;
         border-bottom:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1)}
-      .nr-exit{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;
-        border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);
-        color:var(--dsw-alias-label-primary);cursor:pointer;font-size:12px;font-weight:600;flex:none}
-      .nr-exit:hover{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-brand-primary)}
       .nr-title{font-weight:600;font-size:13px;margin-right:4px;white-space:nowrap}
       .nr-spacer{flex:1}
       .nr-btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;
@@ -374,7 +348,6 @@ window.__ModuleLoader__.load({
     function Modal(props) {
       const bodyRef = useRef(null)
       useEffect(() => {
-        dialogDepth += 1
         const onKey = (event) => {
           if (event.key === 'Escape') {
             event.stopPropagation()
@@ -386,7 +359,6 @@ window.__ModuleLoader__.load({
         const focusable = bodyRef.current && bodyRef.current.querySelector('input, textarea, select, button')
         if (focusable) focusable.focus()
         return () => {
-          dialogDepth = Math.max(0, dialogDepth - 1)
           window.removeEventListener('keydown', onKey, true)
         }
       }, [props.onClose])
@@ -455,77 +427,38 @@ window.__ModuleLoader__.load({
       )
     }
 
-    // ---------------------------------------------------------------- launcher
+    // ---------------------------------------------------------------- panel icon
 
-    function Launcher(props) {
-      const wide = Boolean(props && props.wide)
+    function NightriadIcon(props) {
+      const size = Number(props && props.size) || 18
+      const active = Boolean(props && props.active)
       return h(
-        'button',
+        'svg',
         {
-          type: 'button',
-          title: 'Nightriad 编排器',
-          'aria-label': 'Nightriad 编排器',
-          onClick: () => setOpen(true),
-          style: {
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: wide ? 'flex-start' : 'center',
-            gap: 8,
-            width: wide ? '100%' : 32,
-            height: 32,
-            padding: wide ? '0 8px' : 0,
-            border: '1px solid var(--dsw-alias-border-l1)',
-            borderRadius: 8,
-            background: 'transparent',
-            color: 'var(--dsw-alias-label-secondary)',
-            cursor: 'pointer',
-            fontSize: 12,
-          },
+          width: size,
+          height: size,
+          viewBox: '0 0 36 36',
+          'aria-hidden': true,
+          style: { display: 'block', color: active ? 'var(--dsw-alias-brand-primary)' : 'currentColor' },
         },
-        h('svg', { width: 15, height: 15, viewBox: '0 0 36 36', 'aria-hidden': true },
-          h('g', { fill: 'none', stroke: 'currentColor', strokeWidth: 2.4, strokeLinecap: 'round' },
-            h('path', { d: 'M18 12v3.5c0 2.2-1.8 4-4 4h-1.6M18 12v3.5c0 2.2 1.8 4 4 4h1.6' })),
-          h('rect', { x: 12.5, y: 4, width: 11, height: 8, rx: 2.5, fill: 'currentColor' }),
-          h('rect', { x: 4, y: 23, width: 9, height: 8, rx: 2, fill: 'currentColor', opacity: 0.7 }),
-          h('rect', { x: 23, y: 23, width: 9, height: 8, rx: 2, fill: 'currentColor', opacity: 0.7 })),
-        wide ? h('span', null, '编排器') : null,
+        h('g', { fill: 'none', stroke: 'currentColor', strokeWidth: 2.4, strokeLinecap: 'round' },
+          h('path', { d: 'M18 12v3.5c0 2.2-1.8 4-4 4h-1.6M18 12v3.5c0 2.2 1.8 4 4 4h1.6' })),
+        h('rect', { x: 12.5, y: 4, width: 11, height: 8, rx: 2.5, fill: 'currentColor' }),
+        h('rect', { x: 4, y: 23, width: 9, height: 8, rx: 2, fill: 'currentColor', opacity: 0.7 }),
+        h('rect', { x: 23, y: 23, width: 9, height: 8, rx: 2, fill: 'currentColor', opacity: 0.7 }),
       )
     }
 
-    // ---------------------------------------------------------------- overlay
+    // ---------------------------------------------------------------- panel
 
-    function Panel() {
-      const open = useOpen()
-      useEffect(() => {
-        if (!open) return undefined
-        // Capture phase: the shell's own shortcut handling must not swallow Esc.
-        const onKey = (event) => {
-          if (event.key !== 'Escape') return
-          if (dialogDepth > 0) return
-          event.preventDefault()
-          event.stopPropagation()
-          setOpen(false)
-        }
-        window.addEventListener('keydown', onKey, true)
-        return () => window.removeEventListener('keydown', onKey, true)
-      }, [open])
-      if (!open) return null
-      return h(
-        'div',
-        {
-          className: 'nr-backdrop',
-          onPointerDown: (event) => {
-            if (event.target === event.currentTarget) setOpen(false)
-          },
-        },
-        h('style', null, CSS),
-        h(Orchestrator, { onClose: () => setOpen(false) }),
-      )
+    /** The main-panel surface: the same editor, sized by the shell. */
+    function NightriadPanel() {
+      return h('div', { className: 'nr-root' }, h('style', null, CSS), h(Orchestrator, {}))
     }
 
     // ---------------------------------------------------------------- orchestrator
 
-    function Orchestrator(props) {
+    function Orchestrator() {
       const [catalog, setCatalog] = useState(null)
       const [workflow, setWorkflow] = useState(null)
       const [selection, setSelection] = useState({ nodes: [], edge: null })
@@ -541,9 +474,14 @@ window.__ModuleLoader__.load({
       const history = useRef([])
       const lastHistory = useRef(0)
       const noticeTimer = useRef(null)
+      const latestWorkflow = useRef(null)
 
       const defs = catalog || { agents: [], teams: [], workflows: [], runs: [], defaults: {}, dataDir: '', warnings: [] }
       const running = Boolean(run && run.status === 'running')
+
+      useEffect(() => {
+        latestWorkflow.current = workflow
+      }, [workflow])
 
       const flash = useCallback((message) => {
         setNotice(message)
@@ -567,6 +505,9 @@ window.__ModuleLoader__.load({
           if (!state) return
           const first = state.workflows && state.workflows[0]
           if (first) setWorkflow(clone(first))
+          // Re-attach to a run that kept going while this panel was hidden.
+          const activeRun = (state.runs || []).find((item) => item.status === 'running' && (!first || item.workflowId === first.id))
+          if (activeRun) setRun(activeRun)
         })
       }, [refresh])
 
@@ -595,6 +536,25 @@ window.__ModuleLoader__.load({
             setError(`保存失败: ${err.message}`)
           }
         }, 650)
+      }, [])
+
+      // The panel unmounts when another main panel is selected, so flush a
+      // pending debounced save instead of losing the last edit.
+      useEffect(() => () => {
+        if (!saveTimer.current) return
+        clearTimeout(saveTimer.current)
+        const pending = latestWorkflow.current
+        if (!pending || !pending.id) return
+        try {
+          fetch(`${API}/workflows/${encodeURIComponent(pending.id)}`, {
+            method: 'PUT',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(pending),
+            keepalive: true,
+          }).catch(() => {})
+        } catch {
+          // navigation wins; the next mount reloads the stored version
+        }
       }, [])
 
       const mutate = useCallback((mutator, options) => {
@@ -922,7 +882,6 @@ window.__ModuleLoader__.load({
       if (!catalog) {
         return h('div', { className: 'nr-root' },
           h('div', { className: 'nr-top' },
-            h('button', { type: 'button', className: 'nr-exit', onClick: props.onClose, title: '返回 DSH(Esc)' }, '← 返回 DSH'),
             h('span', { className: 'nr-title' }, 'Nightriad 编排器'),
             h('span', { className: 'nr-spacer' })),
           h('div', { style: { padding: 24 } }, error ? h('div', { className: 'nr-banner' }, error) : '加载中…'))
@@ -961,7 +920,6 @@ window.__ModuleLoader__.load({
           onRun: openRunDialog,
           onCancel: cancelRun,
           onHistory: () => setModal({ type: 'history' }),
-          onClose: props.onClose,
         }),
         h(
           'div',
@@ -1117,12 +1075,6 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         { className: 'nr-top' },
-        h('button', {
-          type: 'button',
-          className: 'nr-exit',
-          onClick: props.onClose,
-          title: '返回 DSH(Esc)',
-        }, '← 返回 DSH'),
         h('span', { className: 'nr-title' }, 'Nightriad 编排器'),
         catalog.workflows.length > 0
           ? h(Select, {
@@ -1151,7 +1103,6 @@ window.__ModuleLoader__.load({
         h(Btn, { onClick: props.onNew }, '新建'),
         workflow ? h(Btn, { variant: 'danger', onClick: props.onDelete }, '删除') : null,
         h(Btn, { variant: 'primary', onClick: props.onRun, disabled: !workflow || running }, running ? '运行中…' : '运行'),
-        h(Btn, { variant: 'ghost', onClick: props.onClose, title: '关闭 (Esc)' }, '关闭'),
       )
     }
 
@@ -1218,7 +1169,7 @@ window.__ModuleLoader__.load({
         h('div', { style: { marginTop: 'auto' } },
           h('div', { className: 'nr-sec' }, '操作提示'),
           h('div', { className: 'nr-empty' },
-            h('div', null, 'Esc 或点窗口外空白 = 返回 DSH'),
+            h('div', null, '左侧图标可切回对话或插件页'),
             h('div', null, '空白区域拖拽 = 平移,滚轮 = 缩放'),
             h('div', null, '拖端口画线,Delete 删除选中'),
             h('div', null, 'Ctrl+Z 撤销,双击节点看定义'),
@@ -2047,11 +1998,13 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots'],
       apply(ctx) {
-        ctx.slots.inject('sidebar.footer.action', () =>
-          ctx.slots.register({ name: 'sidebar.footer.action', id: 'nightriad.launcher', order: 30 }, Launcher),
+        // Same shape as the Automation tasks page: one main-panel key plus the
+        // matching icon in the sidebar's global panel list.
+        ctx.slots.inject('main', () =>
+          ctx.slots.register({ name: 'main', key: PANEL_ID }, NightriadPanel),
         )
-        ctx.slots.inject('shell.overlay', () =>
-          ctx.slots.register({ name: 'shell.overlay', id: 'nightriad.editor', order: 20 }, Panel),
+        ctx.slots.inject('sidebar.panellist', () =>
+          ctx.slots.register({ name: 'sidebar.panellist', id: PANEL_ID, order: 20, label: () => PANEL_LABEL }, NightriadIcon),
         )
       },
     }

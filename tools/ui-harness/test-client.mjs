@@ -116,8 +116,9 @@ const ctx = {
       return () => {}
     },
     register(spec, component) {
-      registrations.set(spec.id, { spec, component })
-      return () => registrations.delete(spec.id)
+      const key = `${spec.name}:${spec.id || spec.key || ''}`
+      registrations.set(key, { spec, component })
+      return () => registrations.delete(key)
     },
   },
 }
@@ -129,41 +130,58 @@ const check = (name, condition, detail = '') => {
   console.log(`${condition ? 'PASS' : 'FAIL'}  ${name}${detail ? ' — ' + detail : ''}`)
 }
 
-check('registers launcher', registrations.has('nightriad.launcher'))
-check('registers editor overlay', registrations.has('nightriad.editor'))
+check('registers exactly two cells', registrations.size === 2, [...registrations.keys()].join(', '))
+check('main panel registered', registrations.has('main:nightriad'))
+check('sidebar panel icon registered', registrations.has('sidebar.panellist:nightriad'))
+check('no footer/overlay registrations remain',
+  !registrations.has('sidebar.footer.action:nightriad.launcher') && !registrations.has('shell.overlay:nightriad.editor'))
 
-const Launcher = registrations.get('nightriad.launcher').component
-const Panel = registrations.get('nightriad.editor').component
+// Capture the components per slot.
+const bySlot = new Map()
+const ctx2 = {
+  slots: {
+    inject(key, callback) {
+      callback()
+      return () => {}
+    },
+    register(spec, component) {
+      bySlot.set(spec.name, { spec, component })
+      return () => {}
+    },
+  },
+}
+plugin.apply(ctx2)
+check('panellist label is localized text', typeof bySlot.get('sidebar.panellist').spec.label() === 'string')
+
+const PanelComponent = bySlot.get('main').component
+const IconComponent = bySlot.get('sidebar.panellist').component
 
 const container = document.getElementById('root')
 const root = createRoot(container)
 await act(async () => {
-  root.render(React.createElement(Launcher, { wide: true }))
+  root.render(React.createElement(IconComponent, { size: 18, active: true }))
 })
-check('launcher renders a button', Boolean(container.querySelector('button')), container.innerHTML.slice(0, 80))
+check('icon renders an svg', Boolean(container.querySelector('svg')))
 
+const host = document.createElement('div')
+host.style.height = '800px'
+document.body.appendChild(host)
+const panelRoot = createRoot(host)
 await act(async () => {
-  container.querySelector('button').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
-})
-
-const overlayHost = document.createElement('div')
-document.body.appendChild(overlayHost)
-const overlayRoot = createRoot(overlayHost)
-await act(async () => {
-  overlayRoot.render(React.createElement(Panel, {}))
+  panelRoot.render(React.createElement(PanelComponent, {}))
 })
 await act(async () => {
   await new Promise((resolve) => setTimeout(resolve, 80))
 })
 
-const html = overlayHost.innerHTML
-check('editor root rendered', html.includes('Nightriad 编排器'), html.slice(0, 120))
+const html = host.innerHTML
+check('panel root rendered', html.includes('Nightriad 编排器'), html.slice(0, 120))
 check('workflow loaded from API', html.includes('示例流程'))
 check('canvas nodes rendered', html.includes('nr-node') && html.includes('侦察员'))
 check('edges rendered', (html.match(/nr-edge/g) || []).length >= 2)
 check('palette lists agent definition', html.includes('定义库'))
 
-const editButtons = Array.from(overlayHost.querySelectorAll('button')).filter((button) => button.textContent === '✎')
+const editButtons = Array.from(host.querySelectorAll('button')).filter((button) => button.textContent === '✎')
 if (editButtons.length > 0) {
   await act(async () => {
     editButtons[0].dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
@@ -171,71 +189,12 @@ if (editButtons.length > 0) {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 30))
   })
-  const modalHtml = overlayHost.innerHTML
+  const modalHtml = host.innerHTML
   check('agent editor modal opens', modalHtml.includes('编辑 Agent') || modalHtml.includes('新建 Agent'))
   check('agent editor shows prompt field', modalHtml.includes('systemPrompt'))
 } else {
   check('agent editor modal opens', false, 'no edit button found')
 }
-
-// ---- exit affordances: the editor must always offer a way back to DSH
-check('exit button is rendered', Boolean(overlayHost.querySelector('.nr-exit')), overlayHost.querySelector('.nr-exit')?.textContent || '')
-
-// Close the dialog first so Esc reaches the panel.
-const dialogBackdrop = overlayHost.querySelector('.nr-modal-back')
-if (dialogBackdrop) {
-  const closeButton = Array.from(dialogBackdrop.querySelectorAll('button')).find((button) => button.textContent === '取消')
-  if (closeButton) {
-    await act(async () => {
-      closeButton.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
-    })
-  }
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 20))
-  })
-}
-check('dialog closed before exit tests', !overlayHost.querySelector('.nr-modal-back'))
-
-const exitButton = overlayHost.querySelector('.nr-exit')
-await act(async () => {
-  exitButton.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
-})
-await act(async () => {
-  await new Promise((resolve) => setTimeout(resolve, 20))
-})
-check('exit button returns to DSH (panel unmounts)', overlayHost.innerHTML === '')
-
-// Reopen through the launcher, then leave with Escape.
-await act(async () => {
-  container.querySelector('button').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
-})
-await act(async () => {
-  await new Promise((resolve) => setTimeout(resolve, 40))
-})
-check('launcher reopens the editor', overlayHost.innerHTML.includes('Nightriad 编排器'))
-await act(async () => {
-  dom.window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-})
-await act(async () => {
-  await new Promise((resolve) => setTimeout(resolve, 20))
-})
-check('Escape returns to DSH', overlayHost.innerHTML === '')
-
-// Reopen once more and leave by clicking the dimmed backdrop.
-await act(async () => {
-  container.querySelector('button').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
-})
-await act(async () => {
-  await new Promise((resolve) => setTimeout(resolve, 40))
-})
-const backdrop = overlayHost.querySelector('.nr-backdrop')
-await act(async () => {
-  backdrop.dispatchEvent(new dom.window.MouseEvent('pointerdown', { bubbles: true }))
-})
-await act(async () => {
-  await new Promise((resolve) => setTimeout(resolve, 20))
-})
-check('backdrop click returns to DSH', overlayHost.innerHTML === '')
 
 const failed = results.filter((result) => !result.ok)
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`)

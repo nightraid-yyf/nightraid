@@ -5,8 +5,9 @@ A DSH bundle that adds a ComfyUI-style graph canvas for agent orchestration.
 - **Host half** (`index.js` + `lib/`) — stores agent / team / workflow definitions as JSON,
   validates graphs, runs them against `ctx.llm`, and exposes one HTTP route
   (`/nightriad/api`) plus one agent tool (`nightriad_orchestrator`).
-- **Client half** (`client.js`) — registers a launcher beside Settings and a frame-wide overlay
-  that hosts the canvas, inspector, palette, and run panel.
+- **Client half** (`client.js`) — registers a main panel (`main: nightriad`) and its icon in
+  the sidebar panel list, beside Plugins and Automation tasks. The panel holds the canvas,
+  inspector, palette, and run panel.
 
 Everything the canvas changes goes through the same `lib/ops.js` methods the tool calls.
 
