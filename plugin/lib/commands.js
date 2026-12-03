@@ -72,6 +72,16 @@ function parseLine(line, workflows, forcedId) {
   const match = line.match(/^(\S+)\s*(.*)$/)
   const token = match ? match[1] : line
   const payload = match ? match[2].trim() : ''
+  // A workflow name may contain spaces, so the longest known name or id that
+  // prefixes the line wins before single-token matching: `/nr 我的工作流 内容`
+  // and `/nr wf_123 内容` both resolve.
+  const prefixed = matchWorkflowPrefix(line, workflows)
+  if (prefixed !== null) {
+    const rest = line.slice(prefixed.length).trim()
+    const built = buildInputs(prefixed.workflow, rest)
+    if (built.error) return built
+    return { workflow: prefixed.workflow, inputs: built.inputs }
+  }
   let workflow = forcedId ? workflows.find((item) => item.id === forcedId) : findWorkflow(workflows, token)
   let inputText = payload
   if (!workflow && !forcedId && workflows.length === 1) {
@@ -85,6 +95,22 @@ function parseLine(line, workflows, forcedId) {
   const built = buildInputs(workflow, inputText)
   if (built.error) return built
   return { workflow, inputs: built.inputs }
+}
+
+/** Longest workflow name or id that prefixes one line; null when none does. */
+function matchWorkflowPrefix(line, workflows) {
+  const lower = line.toLowerCase()
+  let best = null
+  for (const workflow of workflows) {
+    for (const candidate of [String(workflow.name || ''), String(workflow.id || '')]) {
+      if (candidate === '') continue
+      const needle = candidate.toLowerCase()
+      if (lower !== needle && !lower.startsWith(needle + ' ') && !lower.startsWith(needle + '\t')) continue
+      if (best === null || candidate.length > best.length) best = { workflow, length: candidate.length, label: candidate }
+    }
+  }
+  if (best === null) return null
+  return { workflow: best.workflow, length: best.length, label: best.label }
 }
 
 function findWorkflow(workflows, token) {

@@ -2874,7 +2874,7 @@ window.__ModuleLoader__.load({
                   const state = store && typeof store.get === 'function' ? store.get() : store && store.value
                   const draft = state && typeof state.draft === 'string' ? state.draft : ''
                   if (draft.trim() !== '' && !draft.startsWith('/nightraid')) return
-                  input.setDraft(`/nightraid ${workflow.id} `)
+                  input.setDraft(`/nightraid ${workflow.name || workflow.id} `)
                   input.focus()
                 } catch {
                   // No live composer for this session: the picker still holds the choice.
