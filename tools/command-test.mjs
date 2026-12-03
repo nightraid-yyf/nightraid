@@ -69,6 +69,12 @@ async function main() {
 
   const listing = await invoke('list')
   check('list mode shows the workflow', listing.kind === 'success' && listing.text.includes(workflow.name))
+  const menu = await invoke('')
+  check('no arguments shows a numbered workflow menu', menu.kind === 'success' && menu.text.includes('请选择一个工作流') && /^1\. /m.test(menu.text), String(menu.text).slice(0, 60))
+  const menuLine = String(menu.text).split('\n').find((entry) => entry.includes(workflow.name))
+  const pickedIndex = menuLine ? Number((menuLine.match(/^(\d+)\./) || [])[1]) : 0
+  const picked = pickedIndex ? await invoke(`${pickedIndex} 数字选择输入`) : { kind: 'error', text: 'no index' }
+  check('a number picks the workflow from the menu', picked.kind === 'success' && String(picked.text).includes('数字选择输入'), String(picked.text).slice(0, 60))
 
   const unknown = await invoke('no-such-workflow hello')
   check('unknown workflow is reported', unknown.kind === 'error' && unknown.text.includes('找不到工作流'))

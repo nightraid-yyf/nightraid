@@ -6,6 +6,9 @@
  * waits for the run, and reports the result in the chat.
  */
 const NAMES = ['orchestrator', 'nightriad']
+const MENU_TTL_MS = 15 * 60 * 1000
+/** sessionId -> the numbering most recently shown, so a numeric pick resolves. */
+const menus = new Map()
 const MAX_TEXT = 200000
 
 export function registerCommands(ctx, { ops, settings }) {
@@ -25,19 +28,27 @@ async function handle(invocation, { ops, settings, ctx }) {
   const line = String(invocation.rawInput || '').trim()
   const state = await ops.state()
   const workflows = state.workflows || []
+  const sessionId = invocation.agent && invocation.agent.id ? invocation.agent.id : 'unknown'
 
   if (workflows.length === 0) {
     return { kind: 'error', text: '还没有工作流。先打开编排器创建一张图,再回来运行。' }
   }
   if (!line || line === 'list' || line === 'ls') {
-    return { kind: 'success', text: listText(workflows) }
+    return { kind: 'success', text: showMenu(sessionId, workflows) }
   }
 
-  const parsed = parseLine(line, workflows)
-  if (parsed.error) return { kind: 'error', text: parsed.error }
+  // A number picks one of the workflows we just listed.
+  const firstToken = line.split(/\s+/)[0]
+  const pickedId = resolveByNumber(sessionId, firstToken)
+  const parsed = parseLine(line, workflows, pickedId)
+  if (parsed.error) {
+    rememberMenu(sessionId, workflows)
+    return { kind: 'error', text: parsed.error }
+  }
   if (parsed.text) return { kind: 'success', text: parsed.text }
 
   const { workflow, inputs } = parsed
+  if (workflow) rememberMenu(sessionId, workflows)
   let run
   try {
     run = await ops.run(workflow.id, inputs)
@@ -68,15 +79,21 @@ async function handle(invocation, { ops, settings, ctx }) {
   return { kind: 'success', text: reply }
 }
 
-function parseLine(line, workflows) {
+function parseLine(line, workflows, forcedId) {
   const match = line.match(/^(\S+)\s*(.*)$/)
   const token = match ? match[1] : line
   const payload = match ? match[2].trim() : ''
-  const workflow = findWorkflow(workflows, token)
-  if (!workflow) {
-    return { error: `找不到工作流「${token}」。\n\n${listText(workflows)}` }
+  let workflow = forcedId ? workflows.find((item) => item.id === forcedId) : findWorkflow(workflows, token)
+  let inputText = payload
+  if (!workflow && !forcedId && workflows.length === 1) {
+    // Only one workflow exists: the whole line is its input.
+    workflow = workflows[0]
+    inputText = line
   }
-  const built = buildInputs(workflow, payload)
+  if (!workflow) {
+    return { error: `找不到工作流「${token}」。请从下面的编号里选一个:\n\n${showMenu(null, workflows)}` }
+  }
+  const built = buildInputs(workflow, inputText)
   if (built.error) return built
   return { workflow, inputs: built.inputs }
 }
@@ -323,22 +340,36 @@ function renderValue(value) {
   return String(value)
 }
 
-function listText(workflows) {
-  const rows = workflows.slice(0, 20).map((workflow) => {
+function rememberMenu(sessionId, workflows) {
+  if (!sessionId) return
+  menus.set(sessionId, { ids: workflows.slice(0, 20).map((workflow) => workflow.id), at: Date.now() })
+}
+
+/** Numbered picker, so a run does not require typing a workflow name. */
+function showMenu(sessionId, workflows) {
+  const visible = workflows.slice(0, 20)
+  rememberMenu(sessionId, visible)
+  const lines = visible.map((workflow, index) => {
     const inputs = []
     for (const node of workflow.nodes || []) {
       if (node.type !== 'input') continue
-      for (const field of node.fields || []) inputs.push(`${field.name}${field.required ? '*' : ''}`)
+      for (const field of node.fields || []) inputs.push(field.name + (field.required ? '*' : ''))
     }
-    return `- \`${workflow.id}\` ${workflow.name}${inputs.length ? ` · 输入: ${inputs.join(', ')}` : ''}`
+    return (index + 1) + '. ' + workflow.name + (inputs.length ? ' · 输入:' + inputs.join(', ') : '')
   })
   return [
-    '用法:`/orchestrator <工作流 ID 或名称> <输入内容>`;输入多段内容或复杂参数时用 JSON。',
+    '请选择一个工作流,然后回复 `/orchestrator <编号> <输入内容>`:',
     '',
-    ...rows,
+    ...lines,
   ].join('\n')
 }
 
+function resolveByNumber(sessionId, token) {
+  if (!/^[0-9]+$/.test(token)) return null
+  const menu = menus.get(sessionId)
+  if (!menu || Date.now() - menu.at > MENU_TTL_MS) return null
+  return menu.ids[Number(token) - 1] || null
+}
 function statusLabel(status) {
   return { succeeded: '成功', failed: '失败', cancelled: '已取消', running: '运行中' }[status] || status
 }

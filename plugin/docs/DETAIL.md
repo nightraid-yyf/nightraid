@@ -161,12 +161,16 @@ agent 也能通过工具调用(`action=examples` / `action=create_example`)。
 不打开面板也能跑:在对话输入框里直接用命令(别名 `/nightriad`)。
 
 ```
-/orchestrator list                        列出可用工作流
-/orchestrator <工作流> <内容>              内容作为该工作流的输入
-/orchestrator <工作流> {"a":"…","b":"…"}   多个必填输入时用 JSON
+/orchestrator                          列出工作流编号(不用写名字)
+/orchestrator <编号> <内容>             按编号选一个工作流,内容作为输入
+/orchestrator <工作流> <内容>           也支持写 ID / 名称 / 名称前缀
+/orchestrator <工作流> {"a":"…"}        多个必填输入时用 JSON
 ```
 
-- 工作流可以写 ID、完整名称或名称前缀;省略工作流时先执行 `list` 看有哪些;
+- **只输入 `/orchestrator`** 就会给出编号菜单(最多 20 个,带输入字段提示),
+  回复 `/orchestrator 3 要处理的内容` 即可;编号 15 分钟内有效;
+- 只有一个工作流时,直接 `/orchestrator <内容>` 就会用它,连编号都不用写;
+- 写了名字但找不到时,错误信息里会附上编号菜单;
 - 只有一个必填输入时,内容直接写成一段话即可(数值字段会自动转数字,数组字段按行拆);
 - 有多个必填输入、或需要传数组/目录/文件时,用 JSON 对象;
 - 命令会等待运行结束(默认 5 分钟,可用插件配置 `commandTimeoutMs` 调整);
