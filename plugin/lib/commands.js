@@ -49,34 +49,23 @@ async function handle(invocation, { ops, settings, ctx }) {
 
   const { workflow, inputs } = parsed
   if (workflow) rememberMenu(sessionId, workflows)
-  let run
-  try {
-    run = await ops.run(workflow.id, inputs)
-  } catch (error) {
-    return { kind: 'error', text: `启动失败: ${error.message}` }
-  }
-
-  const settled = await waitForRun(ops, run.id, invocation.signal, settings.commandTimeoutMs)
-  if (!settled) {
-    try {
-      await ops.cancel(run.id)
-    } catch {
-      // ignore
-    }
-    return { kind: 'error', text: '运行超时,已在编排器里取消。' }
-  }
-  if (settled.status === 'cancelled') {
-    return { kind: 'error', text: '运行已取消。' }
-  }
-
-  const reply = summarize(settled)
-  const appended = appendChatReply(ctx, invocation.agent, reply, state.defaults)
-  if (appended) {
+  const outcome = await executeWorkflowInChat({
+    ops,
+    ctx,
+    agent: invocation.agent,
+    workflow,
+    inputs,
+    defaults: state.defaults,
+    timeoutMs: settings.commandTimeoutMs,
+    signal: invocation.signal,
+  })
+  if (outcome.error) return { kind: 'error', text: outcome.error }
+  if (outcome.appended) {
     // The transcript already carries the reply; the command only leaves a
     // small receipt so the run is attributable.
-    return { kind: 'success', text: `已运行「${settled.workflowName || settled.workflowId}」`, sourceEventSeq: appended }
+    return { kind: 'success', text: `已运行「${outcome.name}」`, sourceEventSeq: outcome.appended }
   }
-  return { kind: 'success', text: reply }
+  return { kind: 'success', text: outcome.reply }
 }
 
 function parseLine(line, workflows, forcedId) {
@@ -191,6 +180,46 @@ function waitForRun(ops, runId, signal, timeoutMs) {
     }
     tick()
   })
+}
+
+/**
+ * Run one workflow and put its reply in the session, shared by the slash
+ * command and the composer control.
+ */
+export async function executeWorkflowInChat({ ops, ctx, agent, workflow, inputs, defaults, timeoutMs, signal }) {
+  let run
+  try {
+    run = await ops.run(workflow.id, inputs || {})
+  } catch (error) {
+    return { error: `启动失败: ${error.message}` }
+  }
+  const settled = await waitForRun(ops, run.id, signal, timeoutMs)
+  if (!settled) {
+    try {
+      await ops.cancel(run.id)
+    } catch {
+      // ignore
+    }
+    return { error: '运行超时,已在编排器里取消。', runId: run.id }
+  }
+  if (settled.status === 'cancelled') {
+    return { error: '运行已取消。', runId: run.id }
+  }
+  const reply = summarize(settled)
+  const appended = appendChatReply(ctx, agent, reply, defaults)
+  return {
+    runId: run.id,
+    status: settled.status,
+    name: settled.workflowName || settled.workflowId,
+    reply,
+    appended,
+  }
+}
+
+/** Map free text onto a workflow's input fields (JSON for multi-input graphs). */
+export function workflowInputs(workflow, payload) {
+  const built = buildInputs(workflow, String(payload || '').trim())
+  return built
 }
 
 function attribution(run) {

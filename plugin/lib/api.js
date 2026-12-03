@@ -9,6 +9,7 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import { executeWorkflowInChat, workflowInputs } from './commands.js'
 
 const PREFIX = '/nightraid/api'
 const MAX_BODY = 28 * 1024 * 1024
@@ -31,7 +32,7 @@ const MEDIA_TYPES = {
   yaml: 'text/yaml',
 }
 
-export function registerApi(ctx, { ops }) {
+export function registerApi(ctx, { ops, settings }) {
   const dispose = ctx.webServer.register({ kind: 'prefix', path: PREFIX, handler })
   return () => dispose()
 
@@ -90,6 +91,30 @@ export function registerApi(ctx, { ops }) {
         return { status: 200, body: await ops.createExample(segments[1]) }
       }
       throw httpError(404, '未知的 examples 路由')
+    }
+    if (segments[0] === 'chat' && segments[1] === 'run' && method === 'POST') {
+      const { sessionId, workflowId, input } = body || {}
+      const agents = ctx.get('agents')
+      const agent = agents && sessionId ? agents.get(sessionId) : null
+      if (!agent) throw httpError(404, '找不到活动会话')
+      const workflow = ops.get('workflow', workflowId)
+      const parsed = workflowInputs(workflow, input)
+      if (parsed.error) throw httpError(400, parsed.error)
+      const state = ops.state() || {}
+      const outcome = await executeWorkflowInChat({
+        ops,
+        ctx,
+        agent,
+        workflow,
+        inputs: parsed.inputs,
+        defaults: state.defaults,
+        timeoutMs: settings && settings.commandTimeoutMs,
+      })
+      if (outcome.error) throw httpError(500, outcome.error)
+      return {
+        status: 200,
+        body: { ok: true, runId: outcome.runId, status: outcome.status, appended: outcome.appended != null },
+      }
     }
     if (segments[0] === 'listing' && method === 'GET') {
       return { status: 200, body: await inspectDirectory(search.get('path') || '') }

@@ -21,7 +21,7 @@ export function apply(ctx, config) {
   const engine = createEngine({ store, settings, ctx })
   const ops = createOperations({ store, engine })
 
-  ctx.effect(() => registerApi(ctx, { ops }), 'nightraid-api')
+  ctx.effect(() => registerApi(ctx, { ops, settings }), 'nightraid-api')
   ctx.effect(() => registerTools(ctx, { ops }), 'nightraid-tools')
   ctx.effect(() => registerCommands(ctx, { ops, settings }), 'nightraid-commands')
   ctx.effect(

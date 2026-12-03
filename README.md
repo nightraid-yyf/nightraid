@@ -72,6 +72,11 @@ Team、工作流复用为 Team、消息转交、评审团、输出落盘),一键
 插件注册了工具 `nightraid_orchestrator`,与画布共用同一套操作,支持
 `list / get / create / update / delete / duplicate / validate / run / status / cancel / models / export_team / examples / create_example`。
 
+**在聊天框里直接运行**
+
+聊天框下方、权限选项旁边有一个「编排器」下拉(默认为关):选一个工作流、填输入、点运行,
+结果就会作为一条 assistant 消息出现在对话里。
+
 **在会话里直接运行**
 
 对话输入框里用 `/orchestrator <工作流> <内容>`(别名 `/nightraid`、`/nr`),内容会作为该工作流的输入;

@@ -391,6 +391,18 @@ window.__ModuleLoader__.load({
       .nr-interaction-handle:hover{border-color:var(--dsw-alias-state-warn-primary);color:var(--dsw-alias-state-warn-primary)}
       .nr-edge.interaction{stroke:var(--dsw-alias-state-warn-primary);stroke-width:1.8;stroke-dasharray:2 5}
       .nr-edge.interaction.sel{stroke-width:2.6}
+
+      .nr-run-control{display:inline-flex;align-items:center;gap:4px;min-width:0}
+      .nr-run-select{height:24px;max-width:150px;border-radius:var(--dsw-radius-sm);border:.5px solid var(--dsw-alias-border-l2);
+        background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-size:11px;padding:0 4px;outline:none}
+      .nr-run-input{height:24px;width:150px;border-radius:var(--dsw-radius-sm);border:.5px solid var(--dsw-alias-border-l2);
+        background:transparent;color:var(--dsw-alias-label-primary);font-size:11px;padding:0 6px;outline:none}
+      .nr-run-input:focus{border-color:var(--dsw-alias-brand-primary)}
+      .nr-run-go{height:24px;border-radius:var(--dsw-radius-sm);border:.5px solid var(--dsw-alias-border-inverted);
+        background:transparent;color:var(--dsw-alias-label-primary);font-size:11px;padding:0 8px;cursor:pointer}
+      .nr-run-go[disabled]{opacity:.5;cursor:default}
+      .nr-run-note{font-size:10px;color:var(--dsw-alias-label-tertiary);max-width:90px;overflow:hidden;
+        text-overflow:ellipsis;white-space:nowrap}
       .nr-message-handle{position:absolute;right:92px;top:8px;height:18px;min-width:20px;padding:0 4px;border-radius:9px;
         font-size:10px;display:inline-flex;align-items:center;justify-content:center;cursor:alias;
         border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);z-index:3}
@@ -2747,6 +2759,82 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // ------------------------------------------------- composer run control
+    // A compact picker beside the permission control: choose a workflow, type
+    // the input, run it — the result lands in the transcript as a reply.
+
+    const runSelections = new Map()
+    function runSelectionFor(sessionId) {
+      const key = String(sessionId || '')
+      return runSelections.get(key) || ''
+    }
+    function runRememberSelection(sessionId, workflowId) {
+      const key = String(sessionId || '')
+      if (workflowId) runSelections.set(key, workflowId)
+      else runSelections.delete(key)
+    }
+
+    function WorkflowRunControl(props) {
+      const [workflows, setWorkflows] = useState([])
+      const [choice, setChoice] = useState(() => runSelectionFor(props.sessionId))
+      const [text, setText] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [note, setNote] = useState('')
+      useEffect(() => {
+        let alive = true
+        api('GET', '/state')
+          .then((data) => { if (alive) setWorkflows((data && data.workflows) || []) })
+          .catch(() => {})
+        return () => { alive = false }
+      }, [])
+      useEffect(() => { runRememberSelection(props.sessionId, choice) }, [props.sessionId, choice])
+      const current = workflows.find((workflow) => workflow.id === choice) || null
+      const runNow = async () => {
+        if (!current || busy) return
+        setBusy(true)
+        setNote('')
+        try {
+          const result = await api('POST', '/chat/run', {
+            sessionId: props.sessionId,
+            workflowId: current.id,
+            input: text,
+          })
+          setNote(result && result.ok ? '已运行' : '未运行')
+          if (result && result.ok) setText('')
+        } catch (error) {
+          setNote(error.message || '运行失败')
+        } finally {
+          setBusy(false)
+        }
+      }
+      return h('div', { className: 'nr-run-control' },
+        h('select', {
+          className: 'nr-run-select',
+          value: choice || '',
+          title: '选择要运行的工作流(默认为关)',
+          onChange: (event) => setChoice(event.target.value),
+        },
+        h('option', { value: '' }, '编排器:关'),
+        workflows.map((workflow) => h('option', { key: workflow.id, value: workflow.id }, workflow.name))),
+        current
+          ? h(React.Fragment, null,
+            h('input', {
+              className: 'nr-run-input',
+              value: text,
+              placeholder: '输入内容…',
+              onChange: (event) => setText(event.target.value),
+              onKeyDown: (event) => {
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  event.preventDefault()
+                  runNow()
+                }
+              },
+            }),
+            h('button', { className: 'nr-run-go', type: 'button', disabled: busy, onClick: runNow }, busy ? '运行中…' : '运行'))
+          : null,
+        note ? h('span', { className: 'nr-run-note', title: note }, note) : null)
+    }
+
     return {
       inject: ['slots'],
       apply(ctx) {
@@ -2757,6 +2845,16 @@ window.__ModuleLoader__.load({
         )
         ctx.slots.inject('sidebar.panellist', () =>
           ctx.slots.register({ name: 'sidebar.panellist', id: PANEL_ID, order: 20, label: () => panelLabel(ctx) }, NightraidIcon),
+        )
+        // Composer tool row, next to the permission control.
+        ctx.slots.inject('conversation.input.left', () =>
+          ctx.slots.register({
+            name: 'conversation.input.left',
+            id: 'nightraid-run',
+            order: 5,
+            label: () => '编排器',
+            inject: (sessionId) => ({ sessionId }),
+          }, WorkflowRunControl),
         )
       },
     }

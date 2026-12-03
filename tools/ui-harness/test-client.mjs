@@ -177,7 +177,7 @@ const check = (name, condition, detail = '') => {
   console.log(`${condition ? 'PASS' : 'FAIL'}  ${name}${detail ? ' — ' + detail : ''}`)
 }
 
-check('registers exactly two cells', registrations.size === 2, [...registrations.keys()].join(', '))
+check('registers the panel, the launcher and the composer control', registrations.size === 3, [...registrations.keys()].join(', '))
 check('main panel registered', registrations.has('main:nightraid'))
 check('sidebar panel icon registered', registrations.has('sidebar.panellist:nightraid'))
 check('no footer/overlay registrations remain',
@@ -308,6 +308,24 @@ if (runButton) {
   check('image input renders a file picker', false, 'no run button')
 }
 
+// ---- composer run control
+const runRegistration = registrations.get('conversation.input.left:nightraid-run')
+check('composer offers a workflow control', Boolean(runRegistration))
+if (runRegistration) {
+  const holder = dom.window.document.createElement('div')
+  dom.window.document.body.appendChild(holder)
+  const controlRoot = createRoot(holder)
+  await act(async () => {
+    controlRoot.render(React.createElement(runRegistration.component, { sessionId: 'session-test' }))
+  })
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 30))
+  })
+  check('workflow control defaults to off', holder.innerHTML.includes('编排器:关'))
+  check('workflow control lists the workflows', holder.innerHTML.includes('示例流程'))
+  await act(async () => { controlRoot.unmount() })
+  holder.remove()
+}
 // ---- example gallery
 const galleryButton = Array.from(host.querySelectorAll('button')).find((button) => button.textContent === '打开示例库')
 if (galleryButton) {
