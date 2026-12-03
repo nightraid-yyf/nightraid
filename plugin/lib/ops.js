@@ -131,7 +131,7 @@ export function createOperations({ store, engine }) {
     return { providers, models, defaults: engine.defaultSelection() }
   }
 
-  return { state, list, get, save, remove, duplicateWorkflow, validate, run, runStatus, catalog, listRuns: engine.listRuns, cancel: engine.cancelRun }
+  return { state, list, get, save, remove, duplicateWorkflow, validate, run, runStatus, catalog, listRuns: engine.listRuns, cancel: engine.cancelRun, dataDir: store.root }
 }
 
 function fail(message, status, errors) {

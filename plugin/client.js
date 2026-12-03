@@ -43,7 +43,8 @@ window.__ModuleLoader__.load({
 
     // ---------------------------------------------------------------- constants
 
-    const TYPE_LABEL = { text: '文本', json: 'JSON', any: '任意' }
+    const TYPE_LABEL = { text: '文本', json: 'JSON', image: '图片', file: '文件', any: '任意' }
+    const OUTPUT_TYPE_LABEL = { text: '文本', json: 'JSON', any: '任意' }
     const NODE_META = {
       agent: { label: 'Agent', color: 'var(--dsw-alias-brand-primary)' },
       team: { label: 'Team', color: '#8b5cf6' },
@@ -337,6 +338,7 @@ window.__ModuleLoader__.load({
         border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);
         color:var(--dsw-alias-label-secondary);cursor:pointer;display:inline-flex;align-items:center;gap:3px}
       .nr-node-msg:hover{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-brand-primary)}
+      .nr-media-pick{display:flex;flex-direction:column;gap:6px;padding:8px;border:1px dashed var(--dsw-alias-border-l2);border-radius:8px}
     `
 
     // ---------------------------------------------------------------- atoms
@@ -412,6 +414,7 @@ window.__ModuleLoader__.load({
 
     function PortRows(props) {
       const { value, onChange, showRequired } = props
+      const labels = props.types === 'output' ? OUTPUT_TYPE_LABEL : TYPE_LABEL
       const rows = value || []
       const update = (index, patch) => {
         onChange(rows.map((row, i) => (i === index ? { ...row, ...patch } : row)))
@@ -430,7 +433,7 @@ window.__ModuleLoader__.load({
             }),
             h(Select, {
               value: row.type || 'text',
-              options: Object.keys(TYPE_LABEL).map((t) => ({ value: t, label: TYPE_LABEL[t] })),
+              options: Object.keys(labels).map((t) => ({ value: t, label: labels[t] })),
               onChange: (e) => update(index, { type: e.target.value }),
             }),
             h(
@@ -1719,6 +1722,14 @@ window.__ModuleLoader__.load({
             runState.error ? h('div', { className: 'nr-banner', style: { marginTop: 6 } }, runState.error) : null,
             runState.outputs && runState.outputs.text
               ? h('div', { className: 'nr-scroll', style: { marginTop: 6 } }, h('div', { className: 'nr-mono' }, String(runState.outputs.text).slice(0, 4000)))
+              : null,
+            runState.outputs
+              ? Object.entries(runState.outputs).map(([name, value]) =>
+                value && typeof value === 'object' && (value.kind === 'image' || value.kind === 'file')
+                  ? h('div', { key: name, style: { marginTop: 6 } },
+                    h('div', { className: 'nr-mini' }, `输出 ${name}`),
+                    h(MediaValue, { value }))
+                  : null)
               : null)
           : null,
         h('div', { className: 'nr-hr' }),
@@ -1835,39 +1846,118 @@ window.__ModuleLoader__.load({
     // ---------------------------------------------------------------- dialogs
 
     function RunDialog(props) {
+      const keyOf = (node, field) => `${node.id}:${field.name}`
+      const isMediaField = (field) => field.type === 'image' || field.type === 'file'
       const [values, setValues] = useState(() => {
         const initial = {}
-        for (const { node, field } of props.fields) initial[`${node.id}:${field.name}`] = ''
+        for (const { node, field } of props.fields) initial[keyOf(node, field)] = ''
         return initial
       })
-      const missing = props.fields.filter(({ node, field }) => field.required && !String(values[`${node.id}:${field.name}`] || '').trim())
-      const start = () => {
-        if (missing.length > 0) return
-        const inputs = {}
-        for (const { node, field } of props.fields) {
-          const value = values[`${node.id}:${field.name}`]
-          if (value) inputs[field.name] = value
+      const [files, setFiles] = useState({})
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState('')
+      const missing = props.fields.filter(({ node, field }) => {
+        if (!field.required) return false
+        return isMediaField(field) ? !files[keyOf(node, field)] : !String(values[keyOf(node, field)] || '').trim()
+      })
+      const start = async () => {
+        if (missing.length > 0 || busy) return
+        setBusy(true)
+        setError('')
+        try {
+          const inputs = {}
+          for (const { node, field } of props.fields) {
+            const key = keyOf(node, field)
+            if (isMediaField(field)) {
+              const file = files[key]
+              if (file) inputs[field.name] = await uploadFile(file)
+            } else if (values[key]) {
+              inputs[field.name] = values[key]
+            }
+          }
+          props.onStart(inputs)
+        } catch (err) {
+          setError(err.message)
+          setBusy(false)
         }
-        props.onStart(inputs)
       }
       return h(Modal, {
         title: '运行工作流',
         onClose: props.onClose,
         footer: h(React.Fragment, null,
           h(Btn, { onClick: props.onClose }, '取消'),
-          h(Btn, { variant: 'primary', onClick: start, disabled: missing.length > 0 }, missing.length > 0 ? `请填写 ${missing.length} 个必填项` : '开始运行')),
+          h(Btn, {
+            variant: 'primary',
+            onClick: start,
+            disabled: missing.length > 0 || busy,
+          }, busy ? '上传中…' : missing.length > 0 ? `请填写 ${missing.length} 个必填项` : '开始运行')),
       },
+        error ? h('div', { className: 'nr-banner' }, error) : null,
         props.fields.length === 0
           ? h('div', { className: 'nr-empty' }, '这张图没有输入节点,可以直接运行。')
-          : props.fields.map(({ node, field }) =>
-            h(Field, { key: `${node.id}:${field.name}`, label: `${node.name || '输入'} · ${field.name}${field.required ? ' *' : ''}` },
+          : props.fields.map(({ node, field }) => {
+            const key = keyOf(node, field)
+            const label = `${node.name || '输入'} · ${field.name}${field.required ? ' *' : ''}`
+            if (isMediaField(field)) {
+              return h(Field, { key, label },
+                h('div', { className: 'nr-media-pick' },
+                  h('input', {
+                    type: 'file',
+                    accept: field.type === 'image' ? 'image/png,image/jpeg,image/webp,image/gif' : undefined,
+                    onChange: (event) => setFiles({ ...files, [key]: (event.target.files && event.target.files[0]) || null }),
+                  }),
+                  files[key]
+                    ? h('div', { className: 'nr-mini' }, `${files[key].name} · ${formatBytes(files[key].size)}`)
+                    : h('div', { className: 'nr-mini' }, field.type === 'image' ? '选择一张图片,运行时上传给节点' : '选择一个文件,运行时上传给节点')))
+            }
+            return h(Field, { key, label },
               h(TextArea, {
-                value: values[`${node.id}:${field.name}`],
-                'aria-invalid': Boolean(field.required && !String(values[`${node.id}:${field.name}`] || '').trim()),
+                value: values[key],
+                'aria-invalid': Boolean(field.required && !String(values[key] || '').trim()),
                 placeholder: field.description || '输入内容',
-                onChange: (e) => setValues({ ...values, [`${node.id}:${field.name}`]: e.target.value }),
-              }))),
+                onChange: (e) => setValues({ ...values, [key]: e.target.value }),
+              }))
+          }),
       )
+    }
+
+    function formatBytes(bytes) {
+      const value = Number(bytes) || 0
+      if (value < 1024) return `${value} B`
+      if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`
+      return `${(value / 1024 / 1024).toFixed(1)} MB`
+    }
+
+    function readFileBase64(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => {
+          const result = String(reader.result || '')
+          resolve(result.slice(result.indexOf(',') + 1))
+        }
+        reader.onerror = () => reject(new Error(`读取文件失败: ${file.name}`))
+        reader.readAsDataURL(file)
+      })
+    }
+
+    async function uploadFile(file) {
+      if (file.size > 20 * 1024 * 1024) throw new Error(`文件超过 20MB: ${file.name}`)
+      const data = await readFileBase64(file)
+      return api('POST', '/uploads', { name: file.name, mediaType: file.type || '', data })
+    }
+
+    function MediaValue(props) {
+      const value = props.value
+      if (!value || typeof value !== 'object' || (value.kind !== 'image' && value.kind !== 'file')) return null
+      const url = `${API}/media?path=${encodeURIComponent(value.path || '')}`
+      return value.kind === 'image'
+        ? h('a', { href: url, target: '_blank', rel: 'noreferrer', title: value.path },
+          h('img', {
+            src: url,
+            alt: value.name || '图片',
+            style: { maxWidth: '100%', borderRadius: 6, border: '1px solid var(--dsw-alias-border-l1)', display: 'block' },
+          }))
+        : h('a', { href: url, target: '_blank', rel: 'noreferrer', className: 'nr-mini' }, `📎 ${value.name || value.path}`)
     }
 
     function HistoryDialog(props) {
@@ -2037,7 +2127,7 @@ window.__ModuleLoader__.load({
           h(Field, { label: 'temperature' }, h(TextInput, { type: 'number', step: '0.1', value: draft.model && draft.model.temperature !== null ? draft.model.temperature : '', onChange: (e) => setDraft({ ...draft, model: { ...(draft.model || {}), temperature: e.target.value === '' ? null : Number(e.target.value) } }) })),
           h(Field, { label: 'maxTokens' }, h(TextInput, { type: 'number', value: draft.model && draft.model.maxTokens !== null ? draft.model.maxTokens : '', onChange: (e) => setDraft({ ...draft, model: { ...(draft.model || {}), maxTokens: e.target.value === '' ? null : Number(e.target.value) } }) }))),
         h(Field, { label: '输入端口(连线的落点)' }, h(PortRows, { value: draft.inputs, showRequired: true, onChange: (inputs) => setDraft({ ...draft, inputs }) })),
-        h(Field, { label: '输出端口(连线的起点)' }, h(PortRows, { value: draft.outputs, onChange: (outputs) => setDraft({ ...draft, outputs }) })),
+        h(Field, { label: '输出端口(连线的起点)' }, h(PortRows, { value: draft.outputs, types: 'output', onChange: (outputs) => setDraft({ ...draft, outputs }) })),
       )
     }
 
@@ -2136,7 +2226,7 @@ window.__ModuleLoader__.load({
                     : null)
               }))),
         h(Field, { label: '输入端口' }, h(PortRows, { value: draft.inputs, showRequired: true, onChange: (inputs) => setDraft({ ...draft, inputs }) })),
-        h(Field, { label: '输出端口' }, h(PortRows, { value: draft.outputs, onChange: (outputs) => setDraft({ ...draft, outputs }) })),
+        h(Field, { label: '输出端口' }, h(PortRows, { value: draft.outputs, types: 'output', onChange: (outputs) => setDraft({ ...draft, outputs }) })),
       )
     }
 

@@ -58,7 +58,7 @@ const state = {
       description: '输入 → 侦察 → 输出',
       version: 1,
       nodes: [
-        { id: 'n1', type: 'input', name: '范围', position: { x: 20, y: 40 }, fields: [{ name: 'target', type: 'text', required: true }] },
+        { id: 'n1', type: 'input', name: '范围', position: { x: 20, y: 40 }, fields: [{ name: 'target', type: 'text', required: true }, { name: 'shot', type: 'image', required: false }] },
         { id: 'n2', type: 'agent', name: '侦察员', position: { x: 320, y: 40 }, ref: 'recon', overrides: { goal: '', systemPrompt: '', outputFormat: '' } },
         { id: 'n3', type: 'output', name: '报告', position: { x: 640, y: 40 }, fields: [{ name: 'text', type: 'text' }] },
       ],
@@ -272,6 +272,31 @@ if (badge) {
     await new Promise((resolve) => setTimeout(resolve, 20))
   })
   check('session modal closes with Escape', !host.innerHTML.includes('会话 · 侦察员'))
+}
+
+// ---- media: the run dialog offers a file picker for image fields
+const runButton = Array.from(host.querySelectorAll('button')).find((button) => button.textContent === '运行工作流')
+  || Array.from(host.querySelectorAll('button')).find((button) => button.textContent === '运行')
+if (runButton) {
+  await act(async () => {
+    runButton.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
+  })
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 30))
+  })
+  const dialog = host.querySelector('.nr-modal')
+  const fileInput = host.querySelector('.nr-modal input[type="file"]')
+  check('run dialog opens for the workflow', Boolean(dialog && dialog.textContent.includes('运行工作流')))
+  check('image input renders a file picker', Boolean(fileInput))
+  await act(async () => {
+    dom.window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  })
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  })
+} else {
+  check('run dialog opens for the workflow', false, 'no run button')
+  check('image input renders a file picker', false, 'no run button')
 }
 
 const failed = results.filter((result) => !result.ok)

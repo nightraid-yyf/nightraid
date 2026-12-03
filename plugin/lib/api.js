@@ -5,8 +5,31 @@
  * because the editor writes (POST/PUT/DELETE); resource routes answer reads
  * only. The routing table stays thin and delegates to `lib/ops.js`.
  */
+import fs from 'node:fs'
+import fsp from 'node:fs/promises'
+import path from 'node:path'
+import crypto from 'node:crypto'
+
 const PREFIX = '/nightriad/api'
-const MAX_BODY = 4 * 1024 * 1024
+const MAX_BODY = 28 * 1024 * 1024
+const MAX_UPLOAD = 20 * 1024 * 1024
+const MEDIA_TYPES = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  pdf: 'application/pdf',
+  txt: 'text/plain',
+  md: 'text/markdown',
+  json: 'application/json',
+  csv: 'text/csv',
+  log: 'text/plain',
+  html: 'text/html',
+  xml: 'application/xml',
+  yml: 'text/yaml',
+  yaml: 'text/yaml',
+}
 
 export function registerApi(ctx, { ops }) {
   const dispose = ctx.webServer.register({ kind: 'prefix', path: PREFIX, handler })
@@ -19,6 +42,10 @@ export function registerApi(ctx, { ops }) {
       const sameOrigin = isSameOriginRequest(req)
       if (!sameOrigin) {
         send(res, 403, { error: '跨站请求被拒绝' })
+        return
+      }
+      if ((method === 'GET' || method === 'HEAD') && url.pathname === `${PREFIX}/media`) {
+        await serveMedia(ops, req, res, url)
         return
       }
       const body = method === 'GET' || method === 'HEAD' ? null : await readJson(req)
@@ -51,6 +78,9 @@ export function registerApi(ctx, { ops }) {
     }
     if (segments[0] === 'models' && method === 'GET') {
       return { status: 200, body: await ops.catalog(search.get('provider') || '') }
+    }
+    if (segments[0] === 'uploads' && method === 'POST') {
+      return { status: 200, body: await saveUpload(ops, body || {}) }
     }
     if (segments[0] === 'runs') {
       if (segments.length === 1 && method === 'GET') {
@@ -115,6 +145,73 @@ function isSameOriginRequest(req) {
   } catch {
     return false
   }
+}
+
+function guessMediaType(name) {
+  const extension = String(name || '').split('.').pop().toLowerCase()
+  return MEDIA_TYPES[extension] || 'application/octet-stream'
+}
+
+/**
+ * Persist one browser upload under the plugin's data dir and describe it as a
+ * media value the graph can carry.
+ */
+async function saveUpload(ops, payload) {
+  const data = typeof payload.data === 'string' ? payload.data : ''
+  if (!data) throw httpError(400, '缺少文件内容')
+  const buffer = Buffer.from(data, 'base64')
+  if (buffer.length === 0) throw httpError(400, '文件为空')
+  if (buffer.length > MAX_UPLOAD) throw httpError(413, `文件超过 ${Math.round(MAX_UPLOAD / 1024 / 1024)}MB`)
+  const safe = String(payload.name || 'file')
+    .replace(/[^A-Za-z0-9._\u4e00-\u9fa5-]/g, '_')
+    .slice(-80) || 'file'
+  const dir = path.join(ops.dataDir, 'uploads')
+  await fsp.mkdir(dir, { recursive: true })
+  const id = crypto.randomUUID().slice(0, 8)
+  const file = path.join(dir, `${id}-${safe}`)
+  await fsp.writeFile(file, buffer)
+  const mediaType = typeof payload.mediaType === 'string' && payload.mediaType
+    ? payload.mediaType
+    : guessMediaType(safe)
+  return {
+    kind: mediaType.startsWith('image/') ? 'image' : 'file',
+    path: file,
+    name: safe,
+    mediaType,
+    bytes: buffer.length,
+  }
+}
+
+/** Stream one uploaded file back to the page, restricted to the data dir. */
+async function serveMedia(ops, req, res, url) {
+  const raw = url.searchParams.get('path') || ''
+  const root = path.resolve(ops.dataDir)
+  const target = path.resolve(raw)
+  if (!target.startsWith(`${root}${path.sep}`)) {
+    send(res, 403, { error: '只能读取编排器数据目录下的文件' })
+    return
+  }
+  let stat
+  try {
+    stat = await fsp.stat(target)
+  } catch {
+    send(res, 404, { error: '文件不存在' })
+    return
+  }
+  if (!stat.isFile()) {
+    send(res, 404, { error: '不是文件' })
+    return
+  }
+  res.writeHead(200, {
+    'content-type': guessMediaType(target),
+    'content-length': stat.size,
+    'cache-control': 'no-store',
+  })
+  if (req.method === 'HEAD') {
+    res.end()
+    return
+  }
+  fs.createReadStream(target).pipe(res)
 }
 
 function readJson(req) {

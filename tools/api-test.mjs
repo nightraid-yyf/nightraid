@@ -202,6 +202,62 @@ async function main() {
   }
   check('referenced delete refused', deleteRefused)
 
+  // ---- F. media ports: upload, serve, and flow through the graph
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+  const upload = await call('POST', '/uploads', { name: 'dot.png', mediaType: 'image/png', data: png })
+  check('upload stores an image', upload.kind === 'image' && upload.bytes > 0 && Boolean(upload.path), upload.path)
+
+  const mediaResponse = await fetch(`${BASE}/media?path=${encodeURIComponent(upload.path)}`)
+  check('media route serves the upload', mediaResponse.status === 200 && mediaResponse.headers.get('content-type') === 'image/png')
+  const blockedResponse = await fetch(`${BASE}/media?path=${encodeURIComponent('C:\\Windows\\win.ini')}`)
+  check('media route refuses paths outside the data dir', blockedResponse.status === 403)
+
+  const mediaFlow = await create('workflow', {
+    id: `test-media-${suffix}`,
+    name: `媒体直通 ${suffix}`,
+    nodes: [
+      { id: 'in1', type: 'input', name: '输入', position: { x: 0, y: 0 }, fields: [{ name: 'image', type: 'image', required: true }] },
+      { id: 'out1', type: 'output', name: '结果', position: { x: 320, y: 0 }, fields: [{ name: 'image', type: 'image' }] },
+    ],
+    edges: [{ id: 'e1', from: { node: 'in1', port: 'image' }, to: { node: 'out1', port: 'image' } }],
+  })
+  const mediaRun = await call('POST', `/workflows/${encodeURIComponent(mediaFlow.id)}/run`, { inputs: { image: upload } })
+  let mediaState = mediaRun
+  for (let i = 0; i < 20 && mediaState.status === 'running'; i += 1) {
+    await delay(250)
+    mediaState = await call('GET', `/runs/${encodeURIComponent(mediaRun.id)}`)
+  }
+  check('media run succeeded', mediaState.status === 'succeeded', mediaState.status)
+  const passedImage = mediaState.nodes.out1 && mediaState.nodes.out1.outputs ? mediaState.nodes.out1.outputs.image : null
+  check('image value flows through the graph', Boolean(passedImage && passedImage.path === upload.path), passedImage && passedImage.kind)
+
+  // An image input on a text-only model must degrade, not fail the run.
+  const visionAgent = await create('agent', {
+    name: `看图者-${suffix}`,
+    goal: '用一句话描述输入内容。',
+    systemPrompt: '你是简洁的助手。',
+    inputs: [{ name: 'image', type: 'image', required: false }, { name: 'text', type: 'text', required: false }],
+    outputs: [{ name: 'text', type: 'text' }],
+  })
+  const visionFlow = await create('workflow', {
+    id: `test-vision-${suffix}`,
+    name: `图片输入 ${suffix}`,
+    nodes: [
+      { id: 'in1', type: 'input', name: '输入', position: { x: 0, y: 0 }, fields: [{ name: 'image', type: 'image', required: false }] },
+      { id: 'a1', type: 'agent', name: '看图者', position: { x: 320, y: 0 }, ref: visionAgent.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } },
+    ],
+    edges: [{ id: 'e1', from: { node: 'in1', port: 'image' }, to: { node: 'a1', port: 'image' } }],
+  })
+  const visionRun = await call('POST', `/workflows/${encodeURIComponent(visionFlow.id)}/run`, { inputs: { image: upload } })
+  let visionState = visionRun
+  for (let i = 0; i < 60 && visionState.status === 'running'; i += 1) {
+    await delay(400)
+    visionState = await call('GET', `/runs/${encodeURIComponent(visionRun.id)}`)
+  }
+  check('image input on a text model degrades instead of failing', visionState.status === 'succeeded', visionState.status)
+  const visionSession = (visionState.nodes.a1 && visionState.nodes.a1.sessions && visionState.nodes.a1.sessions[0]) || null
+  check('transcript describes the attachment', Boolean(visionSession && String(visionSession.user).includes('附件')), visionSession ? 'ok' : 'missing')
+
   const failed = results.filter((r) => !r.ok)
   console.log(`\n${results.length - failed.length}/${results.length} checks passed`)
   return failed.length === 0

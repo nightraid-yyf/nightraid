@@ -8,6 +8,8 @@
  */
 import { createId, nodePorts } from './model.js'
 import { evaluateCondition, stringifyValue, topoOrder, validateWorkflow } from './graph.js'
+import fs from 'node:fs'
+import path from 'node:path'
 
 const TERMINAL = new Set(['done', 'failed', 'skipped', 'blocked', 'cancelled'])
 const LOG_LIMIT = 600
@@ -409,6 +411,8 @@ export function createEngine({ store, settings, ctx }) {
         role,
         ...(extra && extra.round ? { round: extra.round } : {}),
       },
+      media: collectMedia(inputs),
+      warn: (message) => pushLog(run, null, 'warn', `${agent.name || agent.id}: ${message}`),
     })
     return result
   }
@@ -549,9 +553,10 @@ export function createEngine({ store, settings, ctx }) {
     }
   }
 
-  async function callModel({ system, user, route, signal, label, meta }) {
+  async function callModel({ system, user, route, signal, label, meta, media, warn }) {
     const llm = ctx.get('llm')
     if (!llm) throw new Error('llm 服务不可用')
+    const prepared = await prepareMessage(llm, route, user, media, warn)
     // A manual controller keeps the timeout timer disposable and lets a timeout
     // be reported differently from a user cancellation.
     const timeout = new AbortController()
@@ -571,12 +576,13 @@ export function createEngine({ store, settings, ctx }) {
       model: route.model,
       reasoningEffort: route.reasoningEffort || null,
       system: clipText(system, 8000),
-      user: clipText(user, 12000),
+      user: clipText(prepared.user, 12000),
       assistant: clipText(finalText, 12000),
       reasoning: clipText(reasoning, 4000),
       usage: usage || null,
       startedAt,
       endedAt: Date.now(),
+      ...(prepared.attachments.length ? { attachments: prepared.attachments.map(describeAttachment) } : {}),
       ...(meta && meta.round ? { round: meta.round } : {}),
     })
     try {
@@ -585,7 +591,10 @@ export function createEngine({ store, settings, ctx }) {
         model: route.model,
         reasoningEffort: route.reasoningEffort || undefined,
         system,
-        messages: [{ role: 'user', content: [{ type: 'text', text: user }] }],
+        messages: [{
+          role: 'user',
+          content: [{ type: 'text', text: prepared.user }, ...prepared.attachments],
+        }],
         temperature: route.temperature,
         maxTokens: route.maxTokens,
         signal: combined,
@@ -630,6 +639,72 @@ export function createEngine({ store, settings, ctx }) {
     if (typeof value !== 'string') return value === undefined || value === null ? '' : String(value)
     if (value.length <= limit) return value
     return `${value.slice(0, limit)}\n…(已截断 ${value.length - limit} 字)`
+  }
+
+  /**
+   * Turn media inputs into model content: images ride as attachments when the
+   * target model accepts them, text files are inlined, and everything else
+   * degrades to a described path instead of failing the run.
+   */
+  async function prepareMessage(llm, route, user, media, warn) {
+    if (!media || media.length === 0) return { user, attachments: [] }
+    const attachments = []
+    const sections = []
+    const notes = []
+    let supportsImage = false
+    let capabilityKnown = false
+    try {
+      const info = await llm.resolveModelInfo(route.provider, route.model)
+      capabilityKnown = true
+      supportsImage = Array.isArray(info.inputModalities) && info.inputModalities.includes('image')
+    } catch {
+      // Unknown capability: keep media as text rather than risk a failed call.
+    }
+    const attachmentsService = ctx.get('attachments')
+
+    for (const item of media) {
+      const label = item.name || (item.path ? path.basename(item.path) : '') || item.port || '附件'
+      const header = [
+        `### ${item.kind === 'image' ? '图片' : '文件'}: ${label}`,
+        `路径: ${item.path || '(未知)'}`,
+        `类型: ${item.mediaType || '未知'}`,
+        `大小: ${formatBytes(Number(item.bytes) || 0)}`,
+      ].join('\n')
+      const bytes = readMediaBytes(item)
+      if (!bytes) {
+        notes.push(`${label}: 文件不存在、不是普通文件或超过 ${Math.round(MEDIA_MAX_BYTES / 1024 / 1024)}MB,未读取`)
+        sections.push(header)
+        continue
+      }
+      if (item.kind === 'image') {
+        if (supportsImage && attachmentsService) {
+          try {
+            const ref = await attachmentsService.saveImage({
+              data: new Uint8Array(bytes),
+              mediaType: item.mediaType || guessImageMediaType(item.path),
+              name: label,
+            })
+            attachments.push({ type: 'image', attachment: ref })
+            sections.push(`${header}\n(已作为图片附件随本次请求发送)`)
+          } catch (error) {
+            notes.push(`${label}: 图片附件处理失败(${error.message}),已改为文本说明`)
+            sections.push(header)
+          }
+        } else {
+          if (capabilityKnown) notes.push(`${label}: 当前模型不支持图片输入,已改为文本说明`)
+          sections.push(header)
+        }
+      } else if (looksTextual(bytes)) {
+        const text = bytes.toString('utf8').slice(0, TEXT_INLINE_LIMIT)
+        sections.push(`${header}\n\n\`\`\`\n${text}\n\`\`\``)
+      } else {
+        sections.push(`${header}\n(二进制文件,未展开内容)`)
+      }
+    }
+
+    for (const note of notes) if (warn) warn(note)
+    const merged = `${user}\n\n## 本次输入中的附件\n${sections.join('\n\n')}`
+    return { user: merged, attachments }
   }
 
   // ------------------------------------------------------------ helpers
@@ -765,6 +840,63 @@ function trimRun(run) {
   return { ...run, nodes, log: (run.log || []).slice(-40) }
 }
 
+const MEDIA_MAX_BYTES = 20 * 1024 * 1024
+const TEXT_INLINE_LIMIT = 40000
+const IMAGE_TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' }
+
+/** A media input value: `{kind: 'image'|'file', path, name, mediaType, bytes}`. */
+function isMedia(value) {
+  return Boolean(value) && typeof value === 'object' && (value.kind === 'image' || value.kind === 'file')
+}
+
+function collectMedia(inputs) {
+  const list = []
+  for (const [port, value] of Object.entries(inputs || {})) {
+    if (isMedia(value)) list.push({ ...value, port })
+  }
+  return list
+}
+
+function readMediaBytes(item) {
+  if (!item || !item.path) return null
+  try {
+    const stat = fs.statSync(item.path)
+    if (!stat.isFile() || stat.size > MEDIA_MAX_BYTES) return null
+    return fs.readFileSync(item.path)
+  } catch {
+    return null
+  }
+}
+
+function looksTextual(bytes) {
+  const sample = bytes.subarray(0, 8192)
+  for (let index = 0; index < sample.length; index += 1) {
+    if (sample[index] === 0) return false
+  }
+  return !sample.toString('utf8').includes('\uFFFD')
+}
+
+function guessImageMediaType(target) {
+  const extension = String(target || '').split('.').pop().toLowerCase()
+  return IMAGE_TYPES[extension] || 'image/png'
+}
+
+function formatBytes(bytes) {
+  if (!bytes) return '0 B'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+}
+
+function describeAttachment(block) {
+  const attachment = (block && block.attachment) || {}
+  return {
+    type: block && block.type ? block.type : 'image',
+    name: attachment.name || '',
+    bytes: attachment.bytes || 0,
+  }
+}
+
 function groupEdges(edges, keyOf) {
   const map = new Map()
   for (const edge of edges) {
@@ -786,6 +918,16 @@ function sanitizeInputs(inputs) {
   for (const [key, value] of Object.entries(inputs || {})) {
     const name = String(key).slice(0, 80)
     if (!name) continue
+    if (isMedia(value)) {
+      out[name] = {
+        kind: value.kind,
+        path: String(value.path || '').slice(0, 4000),
+        name: String(value.name || '').slice(0, 300),
+        mediaType: String(value.mediaType || '').slice(0, 120),
+        bytes: Number(value.bytes) || 0,
+      }
+      continue
+    }
     out[name] = typeof value === 'string' ? value : stringifyValue(value)
   }
   return out

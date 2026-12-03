@@ -4,7 +4,9 @@
  * messages reach the canvas, the HTTP API, and an agent tool.
  */
 
-export const PORT_TYPES = ['text', 'json', 'any']
+export const PORT_TYPES = ['text', 'json', 'image', 'file', 'any']
+/** A text model produces text; media only flows in from inputs and uploads. */
+export const OUTPUT_PORT_TYPES = ['text', 'json', 'any']
 export const NODE_TYPES = ['input', 'agent', 'team', 'condition', 'output']
 export const TEAM_PATTERNS = ['sequential', 'parallel', 'supervisor', 'debate']
 export const OUTPUT_FORMATS = ['text', 'json']
@@ -74,7 +76,7 @@ export function normalizeAgent(input, previous) {
     systemPrompt: str(src.systemPrompt, base.systemPrompt),
     instructions: str(src.instructions, base.instructions),
     inputs: normalizePorts(src.inputs ?? base.inputs, 'inputs', errors, { allowEmpty: true }),
-    outputs: normalizePorts(src.outputs ?? base.outputs, 'outputs', errors, { allowEmpty: false }),
+    outputs: normalizePorts(src.outputs ?? base.outputs, 'outputs', errors, { allowEmpty: false, types: OUTPUT_PORT_TYPES }),
     outputFormat: OUTPUT_FORMATS.includes(src.outputFormat) ? src.outputFormat : (base.outputFormat || 'text'),
     model: normalizeModel(src.model ?? base.model, errors),
     createdAt: num(base.createdAt, 0),
@@ -126,7 +128,7 @@ export function normalizeTeam(input, previous) {
     rounds: clampInt(src.rounds ?? base.rounds, 1, 6, 1),
     synthesis: ['lead', 'concat', 'merge-json'].includes(src.synthesis) ? src.synthesis : (base.synthesis || 'lead'),
     inputs: normalizePorts(src.inputs ?? base.inputs, 'inputs', errors, { allowEmpty: true }),
-    outputs: normalizePorts(src.outputs ?? base.outputs, 'outputs', errors, { allowEmpty: false }),
+    outputs: normalizePorts(src.outputs ?? base.outputs, 'outputs', errors, { allowEmpty: false, types: OUTPUT_PORT_TYPES }),
     createdAt: num(base.createdAt, 0),
     updatedAt: now(),
   }
@@ -286,6 +288,7 @@ export function normalizeCondition(raw, errors) {
 
 export function normalizePorts(raw, label, errors, options = {}) {
   const allowEmpty = Boolean(options.allowEmpty)
+  const allowedTypes = Array.isArray(options.types) ? options.types : PORT_TYPES
   const list = Array.isArray(raw) ? raw : []
   const seen = new Set()
   const ports = []
@@ -301,9 +304,14 @@ export function normalizePorts(raw, label, errors, options = {}) {
       continue
     }
     seen.add(name)
+    let type = PORT_TYPES.includes(item.type) ? item.type : 'text'
+    if (!allowedTypes.includes(type)) {
+      errors.push(`${label}: 端口「${name}」的类型 ${type} 不受支持(可用 ${allowedTypes.join(' / ')})`)
+      type = 'text'
+    }
     ports.push({
       name,
-      type: PORT_TYPES.includes(item.type) ? item.type : 'text',
+      type,
       description: str(item.description, ''),
       ...(label === 'inputs' || label === 'fields' ? { required: Boolean(item.required) } : {}),
     })
