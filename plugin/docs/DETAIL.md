@@ -158,7 +158,7 @@ agent 也能通过工具调用(`action=examples` / `action=create_example`)。
 
 ## 在会话中运行(/orchestrator)
 
-不打开面板也能跑:在对话输入框里直接用命令(别名 `/nightriad`)。
+不打开面板也能跑:在对话输入框里直接用命令。命令名有四个别名:`/orchestrator`、`/nightriad`、`/nightraid`、`/nr`。
 
 ```
 /orchestrator                          列出工作流编号(不用写名字)

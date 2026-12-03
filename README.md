@@ -74,7 +74,7 @@ Team、工作流复用为 Team、消息转交、评审团、输出落盘),一键
 
 **在会话里直接运行**
 
-对话输入框里用 `/orchestrator <工作流> <内容>`(别名 `/nightriad`),内容会作为该工作流的输入;
+对话输入框里用 `/orchestrator <工作流> <内容>`(别名 `/nightriad`、`/nightraid`、`/nr`),内容会作为该工作流的输入;
 `/orchestrator list` 列出可用工作流。命令等待运行结束后把结果贴回对话。
 
 ## 目录

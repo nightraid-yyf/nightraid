@@ -49,7 +49,7 @@ async function main() {
     },
   }
   const cleanup = registerCommands(ctx, { ops, settings: { commandTimeoutMs: 60000 } })
-  check('registers both command aliases', handlers.has('orchestrator') && handlers.has('nightriad'))
+  check('registers every command alias', handlers.has('orchestrator') && handlers.has('nightriad') && handlers.has('nightraid') && handlers.has('nr'))
 
   const handler = handlers.get('orchestrator')
   const signal = new AbortController().signal

@@ -5,7 +5,7 @@
  * workflow's first required input (or a JSON object for multi-input graphs),
  * waits for the run, and reports the result in the chat.
  */
-const NAMES = ['orchestrator', 'nightriad']
+const NAMES = ['orchestrator', 'nightriad', 'nightraid', 'nr']
 const MENU_TTL_MS = 15 * 60 * 1000
 /** sessionId -> the numbering most recently shown, so a numeric pick resolves. */
 const menus = new Map()
