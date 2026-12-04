@@ -139,18 +139,18 @@ export function registerApi(ctx, { ops, settings, armed }) {
     if (segments[0] === 'library' && segments[1] === 'folder') {
       if (method === 'POST') {
         const { kind, path: folderPath } = body || {}
-        if (kind !== 'agent' && kind !== 'team') throw httpError(400, 'kind 只能是 agent 或 team')
+        if (!['agent', 'team', 'tool'].includes(kind)) throw httpError(400, 'kind 只能是 agent / team / tool')
         return { status: 200, body: await ops.createFolder(kind, folderPath) }
       }
       if (method === 'DELETE') {
         const kind = search.get('kind')
-        if (kind !== 'agent' && kind !== 'team') throw httpError(400, 'kind 只能是 agent 或 team')
+        if (!['agent', 'team', 'tool'].includes(kind)) throw httpError(400, 'kind 只能是 agent / team / tool')
         return { status: 200, body: ops.removeFolder(kind, search.get('path') || '') }
       }
     }
     if (segments[0] === 'library' && segments[1] === 'move' && method === 'POST') {
       const { kind, id, folder } = body || {}
-      if (kind !== 'agent' && kind !== 'team') throw httpError(400, 'kind 只能是 agent 或 team')
+      if (!['agent', 'team', 'tool'].includes(kind)) throw httpError(400, 'kind 只能是 agent / team / tool')
       if (!id) throw httpError(400, '缺少 id')
       return { status: 200, body: await ops.moveItem(kind, id, folder) }
     }
@@ -185,7 +185,7 @@ export function registerApi(ctx, { ops, settings, armed }) {
       }
     }
 
-    const kind = { agents: 'agent', teams: 'team', workflows: 'workflow' }[segments[0]]
+    const kind = { agents: 'agent', teams: 'team', tools: 'tool', workflows: 'workflow' }[segments[0]]
     if (!kind) throw httpError(404, `未知路由: ${method} ${pathname}`)
 
     if (segments.length === 1) {

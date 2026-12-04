@@ -29,6 +29,7 @@
 - **Agent**:名称、goal、systemPrompt、补充要求、输入/输出端口、输出格式(文本/JSON)、
   可选模型覆盖(provider / model / reasoningEffort / temperature / maxTokens)。
 - **Team**:多个 agent 组合,支持顺序接力、并行分头、主管调度、多轮辩论;可指定 lead、轮数、汇总方式。
+- **工具(Tool)**:把 Python / Node 脚本或二进制注册成节点,支持导入文件、`--name value` 或 stdin JSON 传参、按端口解析 stdout。
 - **定义库文件夹**:像 Git 文件树一样管理 agent / team——顶层直接列条目,新建文件夹(支持 `a/b` 多级)、拖拽归档、折叠与搜索。
   **也可以把一整张工作流「另存为 Team」**,作为一个可复用节点(执行时跑成嵌套子运行)。
 - **Workflow**:输入 / Agent / Team / 条件 / 输出五类节点 + 连线;自动保存。

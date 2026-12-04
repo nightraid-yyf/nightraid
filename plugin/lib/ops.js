@@ -5,16 +5,16 @@
  * behavior change here reaches both, and a failure is one message, not two
  * implementations that disagree.
  */
-import { createId, normalizeAgent, normalizeTeam, normalizeWorkflow, normalizeFolder, slugify } from './model.js'
+import { createId, normalizeAgent, normalizeTeam, normalizeTool, normalizeWorkflow, normalizeFolder, slugify } from './model.js'
 import { validateWorkflow } from './graph.js'
 import { createExample, listExamples } from './examples.js'
 
-const KIND_TO_COLLECTION = { agent: 'agents', team: 'teams', workflow: 'workflows' }
+const KIND_TO_COLLECTION = { agent: 'agents', team: 'teams', tool: 'tools', workflow: 'workflows' }
 
 export function createOperations({ store, engine }) {
   function collectionOf(kind) {
     const collection = KIND_TO_COLLECTION[kind]
-    if (!collection) throw fail(`未知的类型: ${kind}(可用 agent / team / workflow)`)
+    if (!collection) throw fail(`未知的类型: ${kind}(可用 agent / team / tool / workflow)`)
     return collection
   }
 
@@ -46,6 +46,7 @@ export function createOperations({ store, engine }) {
     return {
       agents: store.list('agents'),
       teams: store.list('teams'),
+      tools: store.list('tools'),
       folders: store.list('folders'),
       workflows: store.list('workflows'),
       runs: engine.listRuns(20),
@@ -91,6 +92,8 @@ export function createOperations({ store, engine }) {
     let normalized
     if (collection === 'agents') {
       normalized = normalizeAgent(input, previous)
+    } else if (collection === 'tools') {
+      normalized = normalizeTool(input, previous)
     } else if (collection === 'teams') {
       normalized = normalizeTeam(input, previous)
       for (const member of normalized.value.members) {

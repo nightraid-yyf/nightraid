@@ -7,7 +7,7 @@
 export const PORT_TYPES = ['text', 'json', 'number', 'list', 'context', 'image', 'file', 'dir', 'any']
 /** A text model produces text; media only flows in from inputs and uploads. */
 export const OUTPUT_PORT_TYPES = ['text', 'json', 'number', 'list', 'any']
-export const NODE_TYPES = ['input', 'agent', 'team', 'condition', 'output']
+export const NODE_TYPES = ['input', 'agent', 'team', 'tool', 'condition', 'output']
 export const TEAM_PATTERNS = ['sequential', 'parallel', 'supervisor', 'debate']
 export const OUTPUT_FORMATS = ['text', 'json']
 export const CONDITION_KINDS = ['always', 'contains', 'not-contains', 'equals', 'not-equals', 'regex', 'json-path', 'number']
@@ -74,6 +74,34 @@ export function normalizeFolder(value) {
     .filter(Boolean)
     .join('/')
     .slice(0, 120)
+}
+
+export const TOOL_KINDS = ['python', 'binary', 'node']
+export const TOOL_ARG_STYLES = ['args', 'stdin']
+
+export function normalizeTool(input, previous) {
+  const errors = []
+  const src = isObject(input) ? input : {}
+  const base = isObject(previous) ? previous : {}
+  const tool = {
+    id: cleanId(src.id) || cleanId(base.id) || '',
+    name: str(src.name, base.name).trim(),
+    description: str(src.description, base.description).trim(),
+    folder: normalizeFolder(src.folder ?? base.folder),
+    kind: TOOL_KINDS.includes(src.kind) ? src.kind : (base.kind || 'python'),
+    path: str(src.path, base.path).trim(),
+    interpreter: str(src.interpreter, base.interpreter).trim(),
+    argStyle: TOOL_ARG_STYLES.includes(src.argStyle) ? src.argStyle : (base.argStyle || 'args'),
+    cwd: str(src.cwd, base.cwd).trim(),
+    timeoutMs: clampInt(src.timeoutMs ?? base.timeoutMs, 1000, 900000, 120000),
+    inputs: normalizePorts(src.inputs ?? base.inputs, 'inputs', errors, { allowEmpty: true }),
+    outputs: normalizePorts(src.outputs ?? base.outputs, 'outputs', errors, { allowEmpty: false, types: OUTPUT_PORT_TYPES }),
+    createdAt: num(base.createdAt, 0),
+    updatedAt: now(),
+  }
+  if (!tool.name) errors.push('name 不能为空')
+  if (!tool.path) errors.push('path 不能为空:需要指向脚本或可执行文件')
+  return { value: tool, errors }
 }
 
 export function normalizeAgent(input, previous) {
@@ -272,6 +300,8 @@ export function normalizeNode(raw, errors) {
       node.targetDir = str(src.targetDir, '').trim()
       node.naming = src.naming === 'fixed' ? 'fixed' : 'run'
     }
+  } else if (type === 'tool') {
+    node.ref = str(src.ref, '').trim()
   } else if (type === 'agent' || type === 'team') {
     node.ref = str(src.ref, '').trim()
     const overrides = isObject(src.overrides) ? src.overrides : {}
@@ -439,7 +469,7 @@ function isObject(value) {
 }
 
 /** Ports a workflow node exposes, derived from the referenced definition. */
-export function nodePorts(node, resolveAgent, resolveTeam) {
+export function nodePorts(node, resolveAgent, resolveTeam, resolveTool) {
   if (!node || typeof node !== 'object') return { inputs: [], outputs: [] }
   switch (node.type) {
     case 'input':
@@ -451,6 +481,13 @@ export function nodePorts(node, resolveAgent, resolveTeam) {
       return {
         inputs: (agent?.inputs || []).map((p) => ({ name: p.name, type: p.type, description: p.description || '' })),
         outputs: (agent?.outputs || []).map((p) => ({ name: p.name, type: p.type, description: p.description || '' })),
+      }
+    }
+    case 'tool': {
+      const tool = resolveTool ? resolveTool(node.ref) : null
+      return {
+        inputs: (tool?.inputs || []).map((p) => ({ name: p.name, type: p.type, description: p.description || '' })),
+        outputs: (tool?.outputs || []).map((p) => ({ name: p.name, type: p.type, description: p.description || '' })),
       }
     }
     case 'team': {

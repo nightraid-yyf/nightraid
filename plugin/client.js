@@ -65,6 +65,7 @@ window.__ModuleLoader__.load({
       team: { label: 'Team', color: '#8b5cf6' },
       input: { label: '输入', color: '#0f9d58' },
       output: { label: '输出', color: '#d97706' },
+      tool: { label: '工具', color: '#0ea5e9' },
       condition: { label: '条件', color: '#64748b' },
     }
     const PATTERN_LABEL = {
@@ -128,6 +129,13 @@ window.__ModuleLoader__.load({
         }
         case 'team': {
           const t = team(node.ref)
+          return {
+            inputs: (t ? t.inputs : []).map((p) => ({ name: p.name, type: p.type })),
+            outputs: (t ? t.outputs : []).map((p) => ({ name: p.name, type: p.type })),
+          }
+        }
+        case 'tool': {
+          const t = (defs.tools || []).find((item) => item.id === node.ref)
           return {
             inputs: (t ? t.inputs : []).map((p) => ({ name: p.name, type: p.type })),
             outputs: (t ? t.outputs : []).map((p) => ({ name: p.name, type: p.type })),
@@ -1080,7 +1088,7 @@ window.__ModuleLoader__.load({
       }, [refresh, workflow])
 
       const saveDefinition = useCallback(async (kind, doc) => {
-        const collection = kind === 'agent' ? 'agents' : 'teams'
+        const collection = kind === 'agent' ? 'agents' : kind === 'team' ? 'teams' : 'tools'
         const exists = catalog ? catalog[collection].some((item) => item.id === doc.id) : false
         const saved = exists
           ? await api('PUT', `/${collection}/${encodeURIComponent(doc.id)}`, doc)
@@ -1152,6 +1160,8 @@ window.__ModuleLoader__.load({
             onMove: moveLibraryItem,
             onCreateFolder: createLibraryFolder,
             onDeleteFolder: deleteLibraryFolder,
+            onNewTool: () => setModal({ type: 'tool', draft: null }),
+            onEditTool: (id) => setModal({ type: 'tool', id }),
             onOpenExamples: () => setExampleOpen(true),
           }),
           h(
@@ -1181,11 +1191,12 @@ window.__ModuleLoader__.load({
 
                 onOpenDefinition: (node) => {
                   if (!node.ref) {
-                    flash('这个节点还没有绑定 agent / team,先在右侧检查器里选择')
+                    flash('这个节点还没有绑定定义,先在右侧检查器里选择')
                     return
                   }
                   if (node.type === 'agent') setModal({ type: 'agent', id: node.ref })
                   else if (node.type === 'team') setModal({ type: 'team', id: node.ref })
+                  else if (node.type === 'tool') setModal({ type: 'tool', id: node.ref })
                 },
                 onOpenSession: (node) => {
                   const state = run && run.nodes ? run.nodes[node.id] : null
@@ -1232,8 +1243,10 @@ window.__ModuleLoader__.load({
               setSelection({ nodes: [], edge: null })
             },
             onOpenDefinition: (node) => {
+              if (!node.ref) return
               if (node.type === 'agent') setModal({ type: 'agent', id: node.ref })
               else if (node.type === 'team') setModal({ type: 'team', id: node.ref })
+              else if (node.type === 'tool') setModal({ type: 'tool', id: node.ref })
             },
             onOpenSession: (node) => {
               const state = run && run.nodes ? run.nodes[node.id] : null
@@ -1283,6 +1296,28 @@ window.__ModuleLoader__.load({
               const refs = (catalog.workflows || []).filter((wf) => wf.nodes.some((node) => node.type === 'team' && node.ref === id))
               if (!window.confirm(`删除这个 team?\n被 ${refs.length} 张图引用;删除后这些节点会失效。`)) return
               await api('DELETE', `/teams/${encodeURIComponent(id)}?force=1`)
+              const state = await refresh()
+              setCatalog(state)
+              setModal(null)
+            },
+          })
+          : null,
+        modal && modal.type === 'tool'
+          ? h(ToolEditor, {
+            defs,
+            initialId: modal.id,
+            onClose: () => setModal(null),
+            onSave: async (doc) => {
+              await saveDefinition('tool', doc)
+              setModal(null)
+            },
+            onDelete: async (id) => {
+              const refs = (catalog.workflows || []).filter((wf) => wf.nodes.some((node) => node.type === 'tool' && node.ref === id))
+              if (refs.length > 0) {
+                flash(`这个工具被 ${refs.length} 张图使用,先解除引用再删除`)
+                return
+              }
+              await api('DELETE', `/tools/${encodeURIComponent(id)}?force=1`)
               const state = await refresh()
               setCatalog(state)
               setModal(null)
@@ -1514,7 +1549,11 @@ window.__ModuleLoader__.load({
           })
           : null,
         items.length === 0 && !(folders && folders.length)
-          ? h('div', { className: 'nr-empty' }, kind === 'agent' ? '还没有 agent 定义,先新建一个,写清提示词与端口。' : 'team 由多个 agent 组合而成。')
+          ? h('div', { className: 'nr-empty' }, kind === 'agent'
+            ? '还没有 agent 定义,先新建一个,写清提示词与端口。'
+            : kind === 'team'
+              ? 'team 由多个 agent 组合而成。'
+              : '导入 python / 二进制脚本,定义输入输出端口后即可当节点用。')
           : h('div', {
             className: 'nr-list',
             ...(tree ? dropTarget('') : {}),
@@ -1573,7 +1612,7 @@ window.__ModuleLoader__.load({
           h('div', { className: 'nr-sec' }, '节点'),
           disabled ? h('div', { className: 'nr-mini', style: { marginBottom: 6 } }, '先新建或选择一张工作流') : null,
           h('div', { className: 'nr-pal' },
-            ['agent', 'team', 'condition', 'input', 'output'].map((type) =>
+            ['agent', 'team', 'tool', 'condition', 'input', 'output'].map((type) =>
               h('div', {
                 key: type,
                 className: `nr-pal-item${disabled ? ' disabled' : ''}`,
@@ -1611,6 +1650,20 @@ window.__ModuleLoader__.load({
           onDeleteFolder: props.onDeleteFolder,
         }),
         h('div', { style: { marginTop: 6 } }, h(Btn, { variant: 'ghost', onClick: props.onNewTeam }, '+ 新建 Team')),
+        h(LibrarySection, {
+          title: '定义库 · 工具',
+          kind: 'tool',
+          color: NODE_META.tool.color,
+          items: catalog.tools || [],
+          folders: (catalog.folders || []).filter((folder) => folder.kind === 'tool'),
+          describe: (tool) => tool.description || tool.path,
+          onAdd: (tool) => add('tool', { ref: tool.id, name: tool.name }),
+          onEdit: props.onEditTool,
+          onMove: props.onMove,
+          onCreateFolder: props.onCreateFolder,
+          onDeleteFolder: props.onDeleteFolder,
+        }),
+        h('div', { style: { marginTop: 6 } }, h(Btn, { variant: 'ghost', onClick: props.onNewTool }, '+ 新建工具')),
         h('div', { style: { marginTop: 'auto' } },
           h('div', { className: 'nr-sec' }, '操作提示'),
           h('div', { className: 'nr-empty' },
@@ -1967,7 +2020,7 @@ window.__ModuleLoader__.load({
             if (!node) return
             // Agent / team nodes open their own editor; the run transcript is
             // reachable from the inspector instead.
-            if (node.type === 'agent' || node.type === 'team') {
+            if (node.type === 'agent' || node.type === 'team' || node.type === 'tool') {
               props.onOpenDefinition(node)
               return
             }
@@ -2132,8 +2185,9 @@ window.__ModuleLoader__.load({
         const out = []
         const nodeIds = new Set(workflow.nodes.map((n) => n.id))
         for (const node of workflow.nodes) {
-          if ((node.type === 'agent' || node.type === 'team') && !node.ref) out.push(`节点「${node.name}」未绑定定义`)
+          if ((node.type === 'agent' || node.type === 'team' || node.type === 'tool') && !node.ref) out.push(`节点「${node.name}」未绑定定义`)
           if (node.type === 'agent' && node.ref && !defs.agents.some((a) => a.id === node.ref)) out.push(`agent 不存在: ${node.ref}`)
+        if (node.type === 'tool' && node.ref && !(defs.tools || []).some((t) => t.id === node.ref)) out.push(`工具不存在: ${node.ref}`)
           if (node.type === 'team' && node.ref && !defs.teams.some((t) => t.id === node.ref)) out.push(`team 不存在: ${node.ref}`)
         }
         for (const edge of workflow.edges) {
@@ -2182,22 +2236,27 @@ window.__ModuleLoader__.load({
         null,
         h('div', { className: 'nr-sec' }, `${meta.label} 节点`),
         h(Field, { label: '显示名' }, h(TextInput, { value: node.name || '', onChange: (e) => props.onUpdate({ name: e.target.value }) })),
-        node.type === 'agent' || node.type === 'team'
+        node.type === 'agent' || node.type === 'team' || node.type === 'tool'
           ? h(React.Fragment, null,
-            h(Field, { label: node.type === 'agent' ? '绑定的 agent' : '绑定的 team' },
+            h(Field, { label: node.type === 'agent' ? '绑定的 agent' : node.type === 'team' ? '绑定的 team' : '绑定的工具' },
               h(Select, {
                 value: node.ref || '',
                 options: [{ value: '', label: '— 选择定义 —' }].concat(
-                  (node.type === 'agent' ? defs.agents : defs.teams).map((item) => ({ value: item.id, label: item.name || item.id })),
+                  (node.type === 'agent' ? defs.agents : node.type === 'team' ? defs.teams : (defs.tools || []))
+                    .map((item) => ({ value: item.id, label: item.name || item.id })),
                 ),
                 onChange: (e) => props.onUpdate({ ref: e.target.value }),
               })),
-            h(Btn, { onClick: props.onOpenDefinition, disabled: !node.ref }, '编辑定义(提示词 / 端口)'),
-            h(Field, { label: '节点级 goal 覆盖(留空则用定义)' },
-              h(TextArea, { value: (node.overrides && node.overrides.goal) || '', onChange: (e) => props.onUpdate({ overrides: { ...node.overrides, goal: e.target.value } }) })),
-            node.type === 'agent'
-              ? h(Field, { label: '节点级提示词覆盖' },
-                h(TextArea, { value: (node.overrides && node.overrides.systemPrompt) || '', onChange: (e) => props.onUpdate({ overrides: { ...node.overrides, systemPrompt: e.target.value } }) }))
+            h(Btn, { onClick: props.onOpenDefinition, disabled: !node.ref },
+              node.type === 'tool' ? '编辑工具(路径 / 端口)' : '编辑定义(提示词 / 端口)'),
+            node.type !== 'tool'
+              ? h(React.Fragment, null,
+                h(Field, { label: '节点级 goal 覆盖(留空则用定义)' },
+                  h(TextArea, { value: (node.overrides && node.overrides.goal) || '', onChange: (e) => props.onUpdate({ overrides: { ...node.overrides, goal: e.target.value } }) })),
+                node.type === 'agent'
+                  ? h(Field, { label: '节点级提示词覆盖' },
+                    h(TextArea, { value: (node.overrides && node.overrides.systemPrompt) || '', onChange: (e) => props.onUpdate({ overrides: { ...node.overrides, systemPrompt: e.target.value } }) }))
+                  : null)
               : null)
           : null,
         node.type === 'condition'
@@ -2897,6 +2956,108 @@ window.__ModuleLoader__.load({
                   onClick: () => create(item.id),
                 }, busy === item.id ? '生成中…' : '生成')))),
       )
+    }
+
+    function ToolEditor(props) {
+      const existing = props.initialId ? (props.defs.tools || []).find((tool) => tool.id === props.initialId) : null
+      const [draft, setDraft] = useState(() => clone(existing || {
+        id: '',
+        name: '',
+        description: '',
+        folder: '',
+        kind: 'python',
+        path: '',
+        interpreter: '',
+        argStyle: 'args',
+        cwd: '',
+        timeoutMs: 120000,
+        inputs: [{ name: 'text', type: 'text', required: false }],
+        outputs: [{ name: 'text', type: 'text' }],
+      }))
+      const [busy, setBusy] = useState(false)
+      const [error, setError] = useState('')
+      const pickFile = async (event) => {
+        const file = event.target.files && event.target.files[0]
+        if (!file) return
+        setBusy(true)
+        setError('')
+        try {
+          const saved = await uploadFile(file)
+          setDraft((current) => ({ ...current, path: saved.path || '' }))
+        } catch (err) {
+          setError(err.message)
+        } finally {
+          setBusy(false)
+        }
+      }
+      const save = async () => {
+        if (!String(draft.name || '').trim()) { setError('请填写名称'); return }
+        if (!String(draft.path || '').trim()) { setError('请选择脚本或可执行文件'); return }
+        setBusy(true)
+        setError('')
+        try {
+          await props.onSave(draft)
+        } catch (err) {
+          setError(err.message)
+        } finally {
+          setBusy(false)
+        }
+      }
+      return h(Modal, {
+        title: existing ? `编辑工具 · ${existing.name}` : '新建工具',
+        onClose: props.onClose,
+        wide: true,
+        footer: h(React.Fragment, null,
+          h(Btn, { onClick: props.onClose }, '取消'),
+          h(Btn, { variant: 'primary', onClick: save, disabled: busy }, busy ? '保存中…' : '保存')),
+      },
+        error ? h('div', { className: 'nr-banner' }, error) : null,
+        h(Field, { label: '名称' }, h(TextInput, { value: draft.name || '', onChange: (e) => setDraft({ ...draft, name: e.target.value }) })),
+        h(Field, { label: '说明' }, h(TextInput, { value: draft.description || '', onChange: (e) => setDraft({ ...draft, description: e.target.value }) })),
+        h('div', { className: 'nr-grid2' },
+          h(Field, { label: '类型' },
+            h(Select, {
+              value: draft.kind || 'python',
+              options: [
+                { value: 'python', label: 'Python 脚本' },
+                { value: 'node', label: 'Node 脚本' },
+                { value: 'binary', label: '二进制 / 可执行文件' },
+              ],
+              onChange: (e) => setDraft({ ...draft, kind: e.target.value }),
+            })),
+          h(Field, { label: '参数传递' },
+            h(Select, {
+              value: draft.argStyle || 'args',
+              options: [
+                { value: 'args', label: '写成 --name value 参数' },
+                { value: 'stdin', label: 'JSON 写到标准输入' },
+              ],
+              onChange: (e) => setDraft({ ...draft, argStyle: e.target.value }),
+            }))),
+        h(Field, { label: '脚本 / 可执行文件' },
+          h('div', { style: { display: 'flex', gap: 6, alignItems: 'center' } },
+            h(TextInput, { value: draft.path || '', placeholder: '绝对路径,或点右侧导入文件', onChange: (e) => setDraft({ ...draft, path: e.target.value }) }),
+            h('label', { className: 'nr-btn', style: { cursor: 'pointer', whiteSpace: 'nowrap' } },
+              busy ? '导入中…' : '导入文件',
+              h('input', { type: 'file', style: { display: 'none' }, onChange: pickFile })))),
+        h('div', { className: 'nr-grid2' },
+          h(Field, { label: '解释器(留空用默认 python / node)' },
+            h(TextInput, { value: draft.interpreter || '', onChange: (e) => setDraft({ ...draft, interpreter: e.target.value }) })),
+          h(Field, { label: '工作目录(可选)' },
+            h(TextInput, { value: draft.cwd || '', onChange: (e) => setDraft({ ...draft, cwd: e.target.value }) }))),
+        h(Field, { label: '超时(毫秒)' },
+          h(TextInput, {
+            type: 'number',
+            value: draft.timeoutMs || 120000,
+            onChange: (e) => setDraft({ ...draft, timeoutMs: Number(e.target.value) }),
+          })),
+        h(Field, { label: '输入端口(运行时按 --名称 传参)' },
+          h(PortRows, { value: draft.inputs, showRequired: true, onChange: (inputs) => setDraft({ ...draft, inputs }) })),
+        h(Field, { label: '输出端口(按标准输出解析)' },
+          h(PortRows, { value: draft.outputs, types: 'output', onChange: (outputs) => setDraft({ ...draft, outputs }) })),
+        existing
+          ? h('div', { style: { marginTop: 4 } }, h(Btn, { variant: 'danger', onClick: () => props.onDelete(existing.id) }, '删除工具'))
+          : null)
     }
 
     function AgentEditor(props) {

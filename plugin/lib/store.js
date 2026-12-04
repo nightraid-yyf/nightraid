@@ -8,7 +8,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-const KINDS = new Set(['agents', 'teams', 'workflows', 'runs', 'folders'])
+const KINDS = new Set(['agents', 'teams', 'workflows', 'tools', 'runs', 'folders'])
 const WRITE_THROTTLE_MS = 200
 
 export function createStore({ dataDir }) {

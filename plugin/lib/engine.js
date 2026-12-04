@@ -9,6 +9,7 @@
 import { createId, nodePorts } from './model.js'
 import { evaluateCondition, stringifyValue, toNumber, topoOrder, validateWorkflow } from './graph.js'
 import fs from 'node:fs'
+import { spawn } from 'node:child_process'
 import path from 'node:path'
 
 const TERMINAL = new Set(['done', 'failed', 'skipped', 'blocked', 'cancelled'])
@@ -25,6 +26,7 @@ export function createEngine({ store, settings, ctx }) {
   const finalized = new Set()
 
   const resolveAgent = (id) => (id ? store.get('agents', id) : null)
+  const resolveTool = (id) => (id ? store.get('tools', id) : null)
   const resolveTeam = (id) => (id ? store.get('teams', id) : null)
 
   // ------------------------------------------------------------ public
@@ -242,7 +244,7 @@ export function createEngine({ store, settings, ctx }) {
   async function execute(run, workflow, runSignal) {
     const nodes = new Map(workflow.nodes.map((n) => [n.id, n]))
     const order = topoOrder(workflow) || workflow.nodes.map((n) => n.id)
-    const resolve = (node) => nodePorts(node, resolveAgent, resolveTeam)
+    const resolve = (node) => nodePorts(node, resolveAgent, resolveTeam, resolveTool)
     // Interaction edges only group a council; retry edges are bounded back
     // edges handled after each wave. Neither participates in readiness.
     const dataEdges = workflow.edges.filter((edge) => edge.kind !== 'interaction' && edge.kind !== 'retry')
@@ -811,6 +813,8 @@ export function createEngine({ store, settings, ctx }) {
         return runConditionNode(node, context)
       case 'agent':
         return runAgentNode(node, context)
+      case 'tool':
+        return runToolNode(node, context)
       case 'team':
         return runTeamNode(node, context)
       default:
@@ -850,6 +854,108 @@ export function createEngine({ store, settings, ctx }) {
     return { outputs: passed ? { pass: value } : { fail: value } }
   }
 
+
+  async function runToolNode(node, context) {
+    const tool = resolveTool(node.ref)
+    if (!tool) throw new Error(`工具不存在: ${node.ref}`)
+    const { inputs, run, signal } = context
+    const result = await spawnTool(tool, inputs, { signal, log: (level, message) => pushLog(run, node.id, level, message) })
+    const outputs = shapeAgentOutputs({ outputs: tool.outputs }, node, result.stdout)
+    if (result.stderr && result.stderr.trim()) {
+      pushLog(run, node.id, 'warn', `stderr: ${result.stderr.trim().slice(0, 500)}`)
+    }
+    pushLog(run, node.id, 'info', `退出码 ${result.code}${result.durationMs ? `,${(result.durationMs / 1000).toFixed(1)}s` : ''}`)
+    return { outputs, usage: null, sessions: [] }
+  }
+
+  /** Run a tool asset: python/node script or a binary, args or JSON on stdin. */
+  function spawnTool(tool, inputs, context) {
+    const timeoutMs = Math.max(1000, Number(tool.timeoutMs) || 120000)
+    const args = []
+    let command
+    if (tool.kind === 'python') {
+      command = tool.interpreter || process.env.DSH_PYTHON || 'python'
+      args.push(tool.path)
+    } else if (tool.kind === 'node') {
+      command = tool.interpreter || 'node'
+      args.push(tool.path)
+    } else {
+      command = tool.path
+    }
+    if (tool.argStyle !== 'stdin') {
+      for (const [name, value] of Object.entries(inputs || {})) {
+        if (value === undefined || value === null || value === '') continue
+        args.push(`--${name}`, typeof value === 'string' ? value : JSON.stringify(value))
+      }
+    }
+    const env = {
+      ...process.env,
+      // Keep UTF-8 end to end so non-ASCII arguments and output survive.
+      PYTHONIOENCODING: 'utf-8',
+      PYTHONUTF8: '1',
+      PYTHONUNBUFFERED: '1',
+      NIGHTRAID_INPUTS: JSON.stringify(inputs || {}),
+    }
+    const started = Date.now()
+    return new Promise((resolve, reject) => {
+      let child
+      try {
+        child = spawn(command, args, {
+          cwd: tool.cwd || undefined,
+          env,
+          stdio: ['pipe', 'pipe', 'pipe'],
+          windowsHide: true,
+        })
+      } catch (error) {
+        reject(new Error(`启动工具失败: ${error.message}`))
+        return
+      }
+      let stdout = ''
+      let stderr = ''
+      let settled = false
+      const timer = setTimeout(() => {
+        if (settled) return
+        settled = true
+        try { child.kill('SIGKILL') } catch { /* ignore */ }
+        reject(new Error(`工具超时(${timeoutMs}ms): ${tool.name}`))
+      }, timeoutMs)
+      const onAbort = () => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        try { child.kill('SIGKILL') } catch { /* ignore */ }
+        reject(new Error('运行已取消'))
+      }
+      if (context.signal) {
+        if (context.signal.aborted) { onAbort(); return }
+        context.signal.addEventListener('abort', onAbort, { once: true })
+      }
+      child.stdout.on('data', (chunk) => { stdout += chunk.toString('utf8') })
+      child.stderr.on('data', (chunk) => { stderr += chunk.toString('utf8') })
+      child.on('error', (error) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        reject(new Error(`工具启动失败: ${error.message}`))
+      })
+      child.on('close', (code) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        if (code !== 0) {
+          reject(new Error(`工具退出码 ${code}: ${(stderr || stdout).trim().slice(-400)}`))
+          return
+        }
+        resolve({ code, stdout, stderr, durationMs: Date.now() - started })
+      })
+      try {
+        if (tool.argStyle === 'stdin') child.stdin.end(JSON.stringify(inputs || {}))
+        else child.stdin.end()
+      } catch {
+        // stdin may already be closed
+      }
+    })
+  }
 
   async function runAgentNode(node, context) {
     const agent = resolveAgent(node.ref)
@@ -1539,6 +1645,7 @@ export function createEngine({ store, settings, ctx }) {
     dispose,
     resolveAgent,
     resolveTeam,
+    resolveTool,
   }
 }
 

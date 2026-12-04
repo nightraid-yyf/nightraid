@@ -6,10 +6,11 @@
  * Usage: node api-test.mjs [baseUrl]
  */
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 
 const BASE = (process.argv[2] || 'http://127.0.0.1:60652') + '/nightraid/api'
-const created = { agents: [], teams: [], workflows: [] }
+const created = { agents: [], teams: [], tools: [], workflows: [] }
 const cleanupPaths = []
 const results = []
 function check(name, ok, detail = '') {
@@ -37,7 +38,7 @@ async function create(kind, doc) {
 }
 
 async function cleanup() {
-  for (const collection of ['workflows', 'teams', 'agents']) {
+  for (const collection of ['workflows', 'tools', 'teams', 'agents']) {
     for (const id of created[collection] || []) {
       try {
         await call('DELETE', `/${collection}/${encodeURIComponent(id)}?force=1`)
@@ -742,6 +743,53 @@ async function main() {
     Boolean(catalogAfterMove.agents.find((item) => item.id === folderTarget.id && item.folder === '测试/归档')))
   const movedBack = await call('POST', '/library/move', { kind: 'agent', id: folderTarget.id, folder: '' })
   check('agent returns to the root folder', movedBack.folder === '', JSON.stringify(movedBack.folder))
+
+  // ---- Q. tool assets and tool nodes
+  const toolDir = path.join(os.tmpdir(), `nightraid-tool-${suffix}`)
+  fs.mkdirSync(toolDir, { recursive: true })
+  const scriptPath = path.join(toolDir, 'echo.js')
+  fs.writeFileSync(scriptPath, [
+    'const args = process.argv.slice(2)',
+    'const out = {}',
+    'for (let i = 0; i < args.length; i += 2) out[String(args[i]).replace(/^--/, "")] = args[i + 1]',
+    'process.stdout.write(JSON.stringify({ text: "tool:" + (out.text || "") }))',
+  ].join('\n'), 'utf8')
+  const toolAsset = await create('tool', {
+    name: `回显工具-${suffix}`,
+    description: '把输入拼进输出',
+    kind: 'node',
+    path: scriptPath,
+    interpreter: process.execPath,
+    argStyle: 'args',
+    inputs: [{ name: 'text', type: 'text', required: true }],
+    outputs: [{ name: 'text', type: 'text' }],
+  })
+  check('tool asset is created', Boolean(toolAsset.id), toolAsset.name)
+  const toolFlow = await create('workflow', {
+    id: `test-tool-${suffix}`,
+    name: `工具节点 ${suffix}`,
+    nodes: [
+      { id: 'in1', type: 'input', name: '输入', position: { x: 0, y: 0 }, fields: [{ name: 'text', type: 'text', required: true }] },
+      { id: 't1', type: 'tool', name: '回显', position: { x: 320, y: 0 }, ref: toolAsset.id },
+      { id: 'out1', type: 'output', name: '结果', position: { x: 640, y: 0 }, fields: [{ name: 'text', type: 'text' }] },
+    ],
+    edges: [
+      { id: 'e1', from: { node: 'in1', port: 'text' }, to: { node: 't1', port: 'text' } },
+      { id: 'e2', from: { node: 't1', port: 'text' }, to: { node: 'out1', port: 'text' } },
+    ],
+  })
+  const toolRun = await call('POST', `/workflows/${encodeURIComponent(toolFlow.id)}/run`, { inputs: { text: 'hello' } })
+  let toolState = toolRun
+  for (let i = 0; i < 60 && toolState.status === 'running'; i += 1) {
+    await delay(200)
+    toolState = await call('GET', `/runs/${encodeURIComponent(toolRun.id)}`)
+  }
+  check('tool node runs the script', toolState.status === 'succeeded' && toolState.nodes.t1.status === 'done',
+    toolState.nodes.t1 && toolState.nodes.t1.error)
+  check('tool stdout becomes the node output',
+    String((toolState.nodes.t1.outputs || {}).text || '').includes('tool:hello'),
+    JSON.stringify((toolState.nodes.t1.outputs || {}).text))
+  fs.rmSync(toolDir, { recursive: true, force: true })
 
   // ---- M. message channels between nodes
   const relayer = await create('agent', {
