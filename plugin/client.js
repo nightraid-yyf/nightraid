@@ -1418,25 +1418,40 @@ window.__ModuleLoader__.load({
       const [draft, setDraft] = useState('')
       const [moving, setMoving] = useState(null)
       const [moveDraft, setMoveDraft] = useState('')
-      const [dropping, setDropping] = useState('')
+      const [dropping, setDropping] = useState(null)
       const needle = query.trim().toLowerCase()
       const filtered = needle
         ? items.filter((item) => `${item.name || ''} ${item.goal || ''} ${item.description || ''} ${item.folder || ''}`.toLowerCase().includes(needle))
         : items
       const tree = needle ? null : buildLibraryTree(items, folders)
+      const indent = (depth) => (depth ? { marginLeft: depth * 14 } : undefined)
       const toggle = (path) => setCollapsed({ ...collapsed, [path]: !collapsed[path] })
 
-      const row = (item, depth) => h('div', {
+      const dropTarget = (target) => ({
+        onDragOver: (event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'move' },
+        onDragEnter: (event) => { event.preventDefault(); setDropping(target) },
+        onDragLeave: () => setDropping(null),
+        onDrop: (event) => {
+          event.preventDefault()
+          event.stopPropagation()
+          setDropping(null)
+          const raw = String((event.dataTransfer.getData('application/x-nightraid') || event.dataTransfer.getData('text/plain')) || '')
+          const [dropKind, dropId] = raw.split(':')
+          if (dropKind === kind && dropId) onMove(kind, dropId, target)
+        },
+      })
+
+      const rowEl = (item, depth) => h('div', {
         key: item.id,
         className: 'nr-item',
         draggable: true,
+        style: indent(depth),
         onDragStart: (event) => {
           const payload = `${kind}:${item.id}`
           event.dataTransfer.setData('text/plain', payload)
           try { event.dataTransfer.setData('application/x-nightraid', payload) } catch { /* older webviews */ }
           event.dataTransfer.effectAllowed = 'move'
         },
-        style: depth ? { marginLeft: depth * 10 } : undefined,
       },
         h('span', { className: 'nr-dot', style: { background: color } }),
         h('span', {
@@ -1447,77 +1462,46 @@ window.__ModuleLoader__.load({
         h('span', { className: 'nr-item-actions' },
           h(Btn, { variant: 'ghost', title: '放入画布', onClick: () => onAdd(item) }, '＋'),
           h(Btn, { variant: 'ghost', title: '编辑定义', onClick: () => onEdit(item.id) }, '✎'),
-          h(Btn, { variant: 'ghost', title: '移动到文件夹', onClick: () => { setMoving(item); setMoveDraft(item.folder || '') } }, '移')))
+          h(Btn, {
+            variant: 'ghost',
+            title: '移动到文件夹',
+            onClick: () => { setMoving(item); setMoveDraft(item.folder || '') },
+          }, '移')))
 
-      const folderRow = (node, depth) => {
-        const children = [...node.children.values()].sort((a, b) => a.name.localeCompare(b.name))
-        const total = node.items.length + children.reduce((sum, child) => sum + 1, 0)
-        const open = !collapsed[node.path]
-        return h('div', { key: `folder:${node.path}` },
-          h('div', {
-            className: `nr-folder${dropping === node.path ? ' drop' : ''}`,
-            style: { marginLeft: depth * 10 },
-            onClick: () => toggle(node.path),
-            onDragOver: (event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'move' },
-            onDragEnter: (event) => { event.preventDefault(); setDropping(node.path) },
-            onDragLeave: () => setDropping(''),
-            onDrop: (event) => {
-              event.preventDefault()
-              event.stopPropagation()
-              setDropping('')
-              const raw = String((event.dataTransfer.getData('application/x-nightraid') || event.dataTransfer.getData('text/plain')) || '')
-              const [dropKind, dropId] = raw.split(':')
-              if (dropKind === kind && dropId) onMove(kind, dropId, node.path)
-            },
-          },
-            h('span', { className: 'nr-folder-caret' }, open ? '▾' : '▸'),
-            h('span', { className: 'nr-folder-name', title: node.path }, node.name),
-            h('span', { className: 'nr-folder-count' }, String(node.items.length)),
-            onDeleteFolder && node.items.length === 0 && children.length === 0
-              ? h('span', {
-                className: 'nr-folder-remove',
-                title: '删除空文件夹',
-                onClick: (event) => { event.stopPropagation(); onDeleteFolder(kind, node.path) },
-              }, '×')
-              : null),
-          open
-            ? h('div', { className: 'nr-folder-body' },
-              children.map((child) => folderRow(child, depth + 1)),
-              node.items.map((item) => row(item, depth + 1)))
-            : null)
+      const countItems = (node) => node.items.length + [...node.children.values()].reduce((sum, child) => sum + countItems(child), 0)
+      const folderEl = (node, depth, open) => h('div', {
+        key: `folder:${node.path}`,
+        className: `nr-folder${dropping === node.path ? ' drop' : ''}`,
+        style: indent(depth),
+        onClick: () => toggle(node.path),
+        ...dropTarget(node.path),
+      },
+        h('span', { className: 'nr-folder-caret' }, open ? '▾' : '▸'),
+        h('span', { className: 'nr-folder-name', title: node.path }, node.name),
+        h('span', { className: 'nr-folder-count' }, String(countItems(node))),
+        onDeleteFolder && node.items.length === 0 && node.children.size === 0
+          ? h('span', {
+            className: 'nr-folder-remove',
+            title: '删除空文件夹',
+            onClick: (event) => { event.stopPropagation(); onDeleteFolder(kind, node.path) },
+          }, '×')
+          : null)
+
+      const lines = []
+      if (tree) {
+        for (const item of tree.items) lines.push(rowEl(item, 0))
+        const walk = (node, depth) => {
+          const open = !collapsed[node.path]
+          lines.push(folderEl(node, depth, open))
+          if (!open) return
+          const children = [...node.children.values()].sort((a, b) => a.name.localeCompare(b.name))
+          for (const child of children) walk(child, depth + 1)
+          for (const item of node.items) lines.push(rowEl(item, depth + 1))
+        }
+        for (const child of [...tree.children.values()].sort((a, b) => a.name.localeCompare(b.name))) walk(child, 0)
+      } else {
+        for (const item of filtered) lines.push(rowEl(item, 0))
       }
-
-      const rootOpen = !collapsed['']
-      const hasTree = Boolean(tree && (tree.items.length > 0 || tree.children.size > 0))
-      const rootRow = hasTree
-        ? h('div', {
-          key: 'folder:root',
-          className: `nr-folder${dropping === '' ? ' drop' : ''}`,
-          onClick: () => toggle(''),
-          onDragOver: (event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'move' },
-          onDragEnter: (event) => { event.preventDefault(); setDropping('') },
-          onDragLeave: () => setDropping(''),
-          onDrop: (event) => {
-            event.preventDefault()
-            setDropping('')
-            const raw = String((event.dataTransfer.getData('application/x-nightraid') || event.dataTransfer.getData('text/plain')) || '')
-            const [dropKind, dropId] = raw.split(':')
-            if (dropKind === kind && dropId) onMove(kind, dropId, '')
-          },
-        },
-          h('span', { className: 'nr-folder-caret' }, rootOpen ? '▾' : '▸'),
-          h('span', { className: 'nr-folder-name' }, '根目录'),
-          h('span', { className: 'nr-folder-count' }, String(tree.items.length)))
-        : null
-
-      const body = tree
-        ? [
-          rootRow,
-          ...(rootRow && rootOpen ? tree.items.map((item) => row(item, 1)) : []),
-          ...(!rootRow ? tree.items.map((item) => row(item, 0)) : []),
-          ...[...tree.children.values()].sort((a, b) => a.name.localeCompare(b.name)).map((child) => folderRow(child, 0)),
-        ]
-        : filtered.map((item) => row(item, 0))
 
       return h('div', null,
         h('div', { className: 'nr-sec' }, title),
@@ -1531,7 +1515,10 @@ window.__ModuleLoader__.load({
           : null,
         items.length === 0 && !(folders && folders.length)
           ? h('div', { className: 'nr-empty' }, kind === 'agent' ? '还没有 agent 定义,先新建一个,写清提示词与端口。' : 'team 由多个 agent 组合而成。')
-          : h('div', { className: 'nr-list' }, body),
+          : h('div', {
+            className: 'nr-list',
+            ...(tree ? dropTarget('') : {}),
+          }, lines),
         moving
           ? h('div', { style: { display: 'flex', gap: 4, marginTop: 4, alignItems: 'center' } },
             h('span', { className: 'nr-mini' }, `移动「${moving.name || moving.id}」到:`),
@@ -1539,7 +1526,7 @@ window.__ModuleLoader__.load({
               className: 'nr-search',
               autoFocus: true,
               value: moveDraft,
-              placeholder: '留空 = 根目录,多级用 a/b',
+              placeholder: '留空 = 顶层,多级用 a/b',
               onChange: (event) => setMoveDraft(event.target.value),
               onKeyDown: (event) => {
                 if (event.key === 'Escape') { setMoving(null); return }
