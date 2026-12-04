@@ -1447,7 +1447,7 @@ window.__ModuleLoader__.load({
         h('span', { className: 'nr-item-actions' },
           h(Btn, { variant: 'ghost', title: '放入画布', onClick: () => onAdd(item) }, '＋'),
           h(Btn, { variant: 'ghost', title: '编辑定义', onClick: () => onEdit(item.id) }, '✎'),
-          h(Btn, { variant: 'ghost', title: '移动到文件夹', onClick: () => { setMoving(item); setMoveDraft(item.folder || '') } }, '📁')))
+          h(Btn, { variant: 'ghost', title: '移动到文件夹', onClick: () => { setMoving(item); setMoveDraft(item.folder || '') } }, '移')))
 
       const folderRow = (node, depth) => {
         const children = [...node.children.values()].sort((a, b) => a.name.localeCompare(b.name))
@@ -1471,7 +1471,6 @@ window.__ModuleLoader__.load({
             },
           },
             h('span', { className: 'nr-folder-caret' }, open ? '▾' : '▸'),
-            h('span', null, '📁'),
             h('span', { className: 'nr-folder-name', title: node.path }, node.name),
             h('span', { className: 'nr-folder-count' }, String(node.items.length)),
             onDeleteFolder && node.items.length === 0 && children.length === 0
@@ -1488,9 +1487,13 @@ window.__ModuleLoader__.load({
             : null)
       }
 
-      const rootRow = tree && tree.items.length > 0
+      const rootOpen = !collapsed['']
+      const hasTree = Boolean(tree && (tree.items.length > 0 || tree.children.size > 0))
+      const rootRow = hasTree
         ? h('div', {
+          key: 'folder:root',
           className: `nr-folder${dropping === '' ? ' drop' : ''}`,
+          onClick: () => toggle(''),
           onDragOver: (event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'move' },
           onDragEnter: (event) => { event.preventDefault(); setDropping('') },
           onDragLeave: () => setDropping(''),
@@ -1502,8 +1505,7 @@ window.__ModuleLoader__.load({
             if (dropKind === kind && dropId) onMove(kind, dropId, '')
           },
         },
-          h('span', { className: 'nr-folder-caret' }, '▾'),
-          h('span', null, '🏠'),
+          h('span', { className: 'nr-folder-caret' }, rootOpen ? '▾' : '▸'),
           h('span', { className: 'nr-folder-name' }, '根目录'),
           h('span', { className: 'nr-folder-count' }, String(tree.items.length)))
         : null
@@ -1511,7 +1513,8 @@ window.__ModuleLoader__.load({
       const body = tree
         ? [
           rootRow,
-          ...(tree.items.length > 0 && rootRow ? [] : tree.items.map((item) => row(item, 0))),
+          ...(rootRow && rootOpen ? tree.items.map((item) => row(item, 1)) : []),
+          ...(!rootRow ? tree.items.map((item) => row(item, 0)) : []),
           ...[...tree.children.values()].sort((a, b) => a.name.localeCompare(b.name)).map((child) => folderRow(child, 0)),
         ]
         : filtered.map((item) => row(item, 0))
