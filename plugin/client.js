@@ -292,6 +292,15 @@ window.__ModuleLoader__.load({
       .nr-center{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
       .nr-sec{font-size:11px;letter-spacing:.02em;color:var(--dsw-alias-label-secondary);margin-bottom:6px}
       .nr-pal{display:flex;flex-direction:column;gap:5px}
+      .nr-folder{display:flex;align-items:center;gap:4px;padding:2px 4px;border-radius:5px;cursor:pointer;
+        color:var(--dsw-alias-label-secondary);font-size:11px;user-select:none}
+      .nr-folder:hover{background:var(--dsw-alias-interactive-bg-hover)}
+      .nr-folder-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+      .nr-folder-count{color:var(--dsw-alias-label-tertiary);margin-left:auto}
+      .nr-folder-body{padding-left:8px;display:flex;flex-direction:column;gap:4px}
+      .nr-search{height:24px;border-radius:var(--dsw-radius-sm);border:.5px solid var(--dsw-alias-border-l2);
+        background:transparent;color:var(--dsw-alias-label-primary);font-size:11px;padding:0 6px;outline:none;margin-bottom:4px}
+      .nr-search:focus{border-color:var(--dsw-alias-brand-primary)}
       .nr-pal-item{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;cursor:pointer;
         border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2)}
       .nr-pal-item:hover:not(.disabled){border-color:var(--dsw-alias-brand-primary)}
@@ -916,6 +925,20 @@ window.__ModuleLoader__.load({
         flash('已建立消息通道(✉):源节点完成后会把内容交给目标节点')
       }, [mutate, workflow, flash])
 
+      const moveLibraryItem = useCallback(async (kind, item) => {
+        const current = item.folder || ''
+        const folder = window.prompt('移动到文件夹(留空 = 根目录;可用 a/b 表示多级)', current)
+        if (folder === null) return
+        try {
+          await api('POST', '/library/move', { kind, id: item.id, folder })
+          const next = await refresh()
+          if (next) setCatalog(next)
+          flash(folder ? `已移动到「${folder}」` : '已移回根目录')
+        } catch (error) {
+          flash(error.message)
+        }
+      }, [refresh, flash])
+
       const connectRetry = useCallback((fromId, toId) => {
         if (!workflow || fromId === toId) return
         const target = workflow.nodes.find((node) => node.id === toId)
@@ -1101,6 +1124,7 @@ window.__ModuleLoader__.load({
             onNewTeam: () => setModal({ type: 'team', draft: null }),
             onEditAgent: (id) => setModal({ type: 'agent', id }),
             onEditTeam: (id) => setModal({ type: 'team', id }),
+            onMove: moveLibraryItem,
             onOpenExamples: () => setExampleOpen(true),
           }),
           h(
@@ -1341,6 +1365,66 @@ window.__ModuleLoader__.load({
 
     // ---------------------------------------------------------------- palette
 
+    function groupByFolder(items) {
+      const map = new Map()
+      for (const item of items) {
+        const key = String(item.folder || '')
+        if (!map.has(key)) map.set(key, [])
+        map.get(key).push(item)
+      }
+      return [...map.entries()].sort((a, b) => {
+        if (a[0] === '') return -1
+        if (b[0] === '') return 1
+        return a[0].localeCompare(b[0])
+      })
+    }
+
+    function LibrarySection(props) {
+      const { title, items, kind, color, describe, onAdd, onEdit, onMove } = props
+      const [query, setQuery] = useState('')
+      const [collapsed, setCollapsed] = useState({})
+      const needle = query.trim().toLowerCase()
+      const filtered = needle
+        ? items.filter((item) => `${item.name || ''} ${item.goal || ''} ${item.description || ''} ${item.folder || ''}`.toLowerCase().includes(needle))
+        : items
+      const groups = needle ? [['', filtered]] : groupByFolder(filtered)
+      const toggle = (key) => setCollapsed({ ...collapsed, [key]: !collapsed[key] })
+      const row = (item) => h('div', { key: item.id, className: 'nr-item' },
+        h('span', { className: 'nr-dot', style: { background: color } }),
+        h('span', {
+          className: 'nr-item-name',
+          title: `${(describe && describe(item)) || ''}(点击放入画布)`,
+          onClick: () => onAdd(item),
+        }, item.name || item.id),
+        h('span', { className: 'nr-item-actions' },
+          h(Btn, { variant: 'ghost', title: '放入画布', onClick: () => onAdd(item) }, '＋'),
+          h(Btn, { variant: 'ghost', title: '编辑定义', onClick: () => onEdit(item.id) }, '✎'),
+          h(Btn, { variant: 'ghost', title: '移动到文件夹', onClick: () => onMove(kind, item) }, '📁')))
+      return h('div', null,
+        h('div', { className: 'nr-sec' }, title),
+        items.length > 3
+          ? h('input', {
+            className: 'nr-search',
+            value: query,
+            placeholder: '搜索名称 / 目标 / 文件夹',
+            onChange: (e) => setQuery(e.target.value),
+          })
+          : null,
+        items.length === 0
+          ? h('div', { className: 'nr-empty' }, kind === 'agent' ? '还没有 agent 定义,先新建一个,写清提示词与端口。' : 'team 由多个 agent 组合而成。')
+          : h('div', { className: 'nr-list' },
+            groups.map(([folder, groupItems]) => needle || folder === ''
+              ? groupItems.map(row)
+              : h('div', { key: folder },
+                h('div', { className: 'nr-folder', onClick: () => toggle(folder) },
+                  h('span', null, collapsed[folder] ? '▸' : '▾'),
+                  h('span', null, '📁'),
+                  h('span', { className: 'nr-folder-name', title: folder }, folder),
+                  h('span', { className: 'nr-folder-count' }, String(groupItems.length))),
+                collapsed[folder] ? null : h('div', { className: 'nr-folder-body' }, groupItems.map(row))))),
+      )
+    }
+
     function Palette(props) {
       const { catalog, workflow, running } = props
       const disabled = !workflow
@@ -1365,40 +1449,28 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'nr-dot', style: { background: NODE_META[type].color } }),
                 h('span', null, `${NODE_META[type].label} 节点`)))),
         ),
-        h('div', null,
-          h('div', { className: 'nr-sec' }, '定义库 · Agent'),
-          h('div', { className: 'nr-list' },
-            catalog.agents.length === 0 ? h('div', { className: 'nr-empty' }, '还没有 agent 定义,先新建一个,写清提示词与端口。') : null,
-            catalog.agents.map((agent) =>
-              h('div', { key: agent.id, className: 'nr-item' },
-                h('span', { className: 'nr-dot', style: { background: NODE_META.agent.color } }),
-                h('span', {
-                  className: 'nr-item-name',
-                  title: `${agent.goal || agent.id}(点击放入画布)`,
-                  onClick: () => add('agent', { ref: agent.id, name: agent.name }),
-                }, agent.name || agent.id),
-                h('span', { className: 'nr-item-actions' },
-                  h(Btn, { variant: 'ghost', title: '放入画布', onClick: () => add('agent', { ref: agent.id, name: agent.name }) }, '＋'),
-                  h(Btn, { variant: 'ghost', title: '编辑定义', onClick: () => props.onEditAgent(agent.id) }, '✎'))))),
-          h('div', { style: { marginTop: 6 } }, h(Btn, { variant: 'ghost', onClick: props.onNewAgent }, '+ 新建 Agent')),
-        ),
-        h('div', null,
-          h('div', { className: 'nr-sec' }, '定义库 · Team'),
-          h('div', { className: 'nr-list' },
-            catalog.teams.length === 0 ? h('div', { className: 'nr-empty' }, 'team 由多个 agent 组合而成。') : null,
-            catalog.teams.map((team) =>
-              h('div', { key: team.id, className: 'nr-item' },
-                h('span', { className: 'nr-dot', style: { background: NODE_META.team.color } }),
-                h('span', {
-                  className: 'nr-item-name',
-                  title: `${PATTERN_LABEL[team.pattern] || team.pattern}(点击放入画布)`,
-                  onClick: () => add('team', { ref: team.id, name: team.name }),
-                }, team.name || team.id),
-                h('span', { className: 'nr-item-actions' },
-                  h(Btn, { variant: 'ghost', title: '放入画布', onClick: () => add('team', { ref: team.id, name: team.name }) }, '＋'),
-                  h(Btn, { variant: 'ghost', title: '编辑定义', onClick: () => props.onEditTeam(team.id) }, '✎'))))),
-          h('div', { style: { marginTop: 6 } }, h(Btn, { variant: 'ghost', onClick: props.onNewTeam }, '+ 新建 Team')),
-        ),
+        h(LibrarySection, {
+          title: '定义库 · Agent',
+          kind: 'agent',
+          color: NODE_META.agent.color,
+          items: catalog.agents,
+          describe: (agent) => agent.goal || agent.id,
+          onAdd: (agent) => add('agent', { ref: agent.id, name: agent.name }),
+          onEdit: props.onEditAgent,
+          onMove: props.onMove,
+        }),
+        h('div', { style: { marginTop: 6 } }, h(Btn, { variant: 'ghost', onClick: props.onNewAgent }, '+ 新建 Agent')),
+        h(LibrarySection, {
+          title: '定义库 · Team',
+          kind: 'team',
+          color: NODE_META.team.color,
+          items: catalog.teams,
+          describe: (team) => PATTERN_LABEL[team.pattern] || team.pattern,
+          onAdd: (team) => add('team', { ref: team.id, name: team.name }),
+          onEdit: props.onEditTeam,
+          onMove: props.onMove,
+        }),
+        h('div', { style: { marginTop: 6 } }, h(Btn, { variant: 'ghost', onClick: props.onNewTeam }, '+ 新建 Team')),
         h('div', { style: { marginTop: 'auto' } },
           h('div', { className: 'nr-sec' }, '操作提示'),
           h('div', { className: 'nr-empty' },

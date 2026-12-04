@@ -727,6 +727,22 @@ async function main() {
     JSON.stringify(retryState.retries || {}))
   check('retry rounds are logged', Array.isArray(retryState.log) && retryState.log.some((entry) => String(entry.message).includes('回边重试')))
 
+  // ---- P. agent/team folders
+  const folderTarget = await create('agent', {
+    name: `归档测试-${suffix}`,
+    goal: '仅用于文件夹测试',
+    systemPrompt: '',
+    inputs: [{ name: 'text', type: 'text', required: false }],
+    outputs: [{ name: 'text', type: 'text' }],
+  })
+  const movedAgent = await call('POST', '/library/move', { kind: 'agent', id: folderTarget.id, folder: '测试/归档' })
+  check('agent moves into a nested folder', movedAgent.folder === '测试/归档', movedAgent.folder)
+  const catalogAfterMove = await call('GET', '/state')
+  check('folder persists in the catalog',
+    Boolean(catalogAfterMove.agents.find((item) => item.id === folderTarget.id && item.folder === '测试/归档')))
+  const movedBack = await call('POST', '/library/move', { kind: 'agent', id: folderTarget.id, folder: '' })
+  check('agent returns to the root folder', movedBack.folder === '', JSON.stringify(movedBack.folder))
+
   // ---- M. message channels between nodes
   const relayer = await create('agent', {
     name: `情报员-${suffix}`,

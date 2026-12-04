@@ -136,6 +136,12 @@ export function registerApi(ctx, { ops, settings, armed }) {
       }
       throw httpError(404, '未知的 arm 路由')
     }
+    if (segments[0] === 'library' && segments[1] === 'move' && method === 'POST') {
+      const { kind, id, folder } = body || {}
+      if (kind !== 'agent' && kind !== 'team') throw httpError(400, 'kind 只能是 agent 或 team')
+      if (!id) throw httpError(400, '缺少 id')
+      return { status: 200, body: await ops.moveItem(kind, id, folder) }
+    }
     if (segments[0] === 'listing' && method === 'GET') {
       return { status: 200, body: await inspectDirectory(search.get('path') || '') }
     }

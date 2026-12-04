@@ -41,6 +41,7 @@ const state = {
     {
       id: 'research',
       name: '调研员',
+      folder: '调研',
       goal: '产出要点清单',
       systemPrompt: '你是调研专家',
       instructions: '',
@@ -244,6 +245,7 @@ check('workflow loaded from API', html.includes('示例流程'))
 check('canvas nodes rendered', html.includes('nr-node') && html.includes('调研员'))
 check('edges rendered', (html.match(/nr-edge/g) || []).length >= 2)
 check('palette lists agent definition', html.includes('定义库'))
+check('library groups agents by folder', html.includes('📁') && html.includes('调研'))
 check('workflow inspector offers team export', html.includes('另存为 Team'))
 check('palette offers the example gallery', html.includes('打开示例库'))
 check('agent node exposes an interaction handle', Boolean(host.querySelector('[data-interaction-handle]')))

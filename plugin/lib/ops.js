@@ -40,6 +40,14 @@ export function createOperations({ store, engine }) {
     return item
   }
 
+  /** Move one agent or team into a folder ('' = root). */
+  function moveItem(kind, id, folder) {
+    const collection = collectionOf(kind)
+    const item = store.get(collection, id)
+    if (!item) throw fail(`不存在: ${kind}/${id}`, 404)
+    return save(kind, { ...item, folder: folder || '' }, { mode: 'update' })
+  }
+
   function save(kind, body, options) {
     const collection = collectionOf(kind)
     const mode = options && options.mode ? options.mode : 'upsert'
@@ -207,6 +215,7 @@ export function createOperations({ store, engine }) {
     run,
     runStatus,
     catalog,
+    moveItem,
     examples: listExamples,
     createExample: (id) => createExample(api, { dataDir: store.root }, id),
     listRuns: engine.listRuns,

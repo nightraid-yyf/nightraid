@@ -65,6 +65,17 @@ export function emptyAgent(patch = {}) {
   }
 }
 
+/** Folder paths are slash-separated, trimmed, and never leading/trailing. */
+export function normalizeFolder(value) {
+  const raw = typeof value === 'string' ? value : ''
+  return raw
+    .split('/')
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join('/')
+    .slice(0, 120)
+}
+
 export function normalizeAgent(input, previous) {
   const errors = []
   const src = isObject(input) ? input : {}
@@ -73,6 +84,7 @@ export function normalizeAgent(input, previous) {
     id: cleanId(src.id) || cleanId(base.id) || '',
     name: str(src.name, base.name).trim(),
     description: str(src.description, base.description).trim(),
+    folder: normalizeFolder(src.folder ?? base.folder),
     goal: str(src.goal, base.goal),
     systemPrompt: str(src.systemPrompt, base.systemPrompt),
     instructions: str(src.instructions, base.instructions),
@@ -123,6 +135,7 @@ export function normalizeTeam(input, previous) {
     id: cleanId(src.id) || cleanId(base.id) || '',
     name: str(src.name, base.name).trim(),
     description: str(src.description, base.description).trim(),
+    folder: normalizeFolder(src.folder ?? base.folder),
     goal: str(src.goal, base.goal),
     pattern: TEAM_PATTERNS.includes(src.pattern) ? src.pattern : (base.pattern || 'sequential'),
     members: Array.from(new Set(members)),
