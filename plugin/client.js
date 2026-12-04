@@ -298,6 +298,12 @@ window.__ModuleLoader__.load({
       .nr-folder-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
       .nr-folder-count{color:var(--dsw-alias-label-tertiary);margin-left:auto}
       .nr-folder-body{padding-left:8px;display:flex;flex-direction:column;gap:4px}
+      .nr-folder-caret{width:10px;display:inline-flex;justify-content:center;color:var(--dsw-alias-label-tertiary)}
+      .nr-folder-remove{margin-left:4px;color:var(--dsw-alias-label-tertiary);padding:0 3px;border-radius:4px}
+      .nr-folder-remove:hover{color:var(--dsw-alias-state-error-primary);background:var(--dsw-alias-interactive-bg-hover)}
+      .nr-folder.drop{outline:1px dashed var(--dsw-alias-brand-primary);outline-offset:-1px;
+        background:color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent)}
+      .nr-item[draggable="true"]{cursor:grab}
       .nr-search{height:24px;border-radius:var(--dsw-radius-sm);border:.5px solid var(--dsw-alias-border-l2);
         background:transparent;color:var(--dsw-alias-label-primary);font-size:11px;padding:0 6px;outline:none;margin-bottom:4px}
       .nr-search:focus{border-color:var(--dsw-alias-brand-primary)}
@@ -925,15 +931,34 @@ window.__ModuleLoader__.load({
         flash('已建立消息通道(✉):源节点完成后会把内容交给目标节点')
       }, [mutate, workflow, flash])
 
-      const moveLibraryItem = useCallback(async (kind, item) => {
-        const current = item.folder || ''
-        const folder = window.prompt('移动到文件夹(留空 = 根目录;可用 a/b 表示多级)', current)
-        if (folder === null) return
+      const moveLibraryItem = useCallback(async (kind, id, folder) => {
         try {
-          await api('POST', '/library/move', { kind, id: item.id, folder })
+          await api('POST', '/library/move', { kind, id, folder })
           const next = await refresh()
           if (next) setCatalog(next)
           flash(folder ? `已移动到「${folder}」` : '已移回根目录')
+        } catch (error) {
+          flash(error.message)
+        }
+      }, [refresh, flash])
+
+      const createLibraryFolder = useCallback(async (kind, folderPath) => {
+        try {
+          await api('POST', '/library/folder', { kind, path: folderPath })
+          const next = await refresh()
+          if (next) setCatalog(next)
+          flash(`已新建文件夹「${folderPath}」`)
+        } catch (error) {
+          flash(error.message)
+        }
+      }, [refresh, flash])
+
+      const deleteLibraryFolder = useCallback(async (kind, folderPath) => {
+        try {
+          await api('DELETE', `/library/folder?kind=${encodeURIComponent(kind)}&path=${encodeURIComponent(folderPath)}`)
+          const next = await refresh()
+          if (next) setCatalog(next)
+          flash('已删除空文件夹')
         } catch (error) {
           flash(error.message)
         }
@@ -1125,6 +1150,8 @@ window.__ModuleLoader__.load({
             onEditAgent: (id) => setModal({ type: 'agent', id }),
             onEditTeam: (id) => setModal({ type: 'team', id }),
             onMove: moveLibraryItem,
+            onCreateFolder: createLibraryFolder,
+            onDeleteFolder: deleteLibraryFolder,
             onOpenExamples: () => setExampleOpen(true),
           }),
           h(
@@ -1365,31 +1392,52 @@ window.__ModuleLoader__.load({
 
     // ---------------------------------------------------------------- palette
 
-    function groupByFolder(items) {
-      const map = new Map()
-      for (const item of items) {
-        const key = String(item.folder || '')
-        if (!map.has(key)) map.set(key, [])
-        map.get(key).push(item)
+    /** Build the folder tree from explicit folders plus the items' paths. */
+    function buildLibraryTree(items, folders) {
+      const root = { name: '', path: '', children: new Map(), items: [] }
+      const ensure = (folderPath) => {
+        let node = root
+        let acc = ''
+        for (const part of String(folderPath || '').split('/').filter(Boolean)) {
+          acc = acc ? `${acc}/${part}` : part
+          if (!node.children.has(part)) node.children.set(part, { name: part, path: acc, children: new Map(), items: [] })
+          node = node.children.get(part)
+        }
+        return node
       }
-      return [...map.entries()].sort((a, b) => {
-        if (a[0] === '') return -1
-        if (b[0] === '') return 1
-        return a[0].localeCompare(b[0])
-      })
+      for (const folder of folders || []) ensure(folder.path)
+      for (const item of items) ensure(item.folder || '').items.push(item)
+      return root
     }
 
     function LibrarySection(props) {
-      const { title, items, kind, color, describe, onAdd, onEdit, onMove } = props
+      const { title, items, folders, kind, color, describe, onAdd, onEdit, onMove, onCreateFolder, onDeleteFolder } = props
       const [query, setQuery] = useState('')
       const [collapsed, setCollapsed] = useState({})
+      const [creating, setCreating] = useState(false)
+      const [draft, setDraft] = useState('')
+      const [moving, setMoving] = useState(null)
+      const [moveDraft, setMoveDraft] = useState('')
+      const [dropping, setDropping] = useState('')
       const needle = query.trim().toLowerCase()
       const filtered = needle
         ? items.filter((item) => `${item.name || ''} ${item.goal || ''} ${item.description || ''} ${item.folder || ''}`.toLowerCase().includes(needle))
         : items
-      const groups = needle ? [['', filtered]] : groupByFolder(filtered)
-      const toggle = (key) => setCollapsed({ ...collapsed, [key]: !collapsed[key] })
-      const row = (item) => h('div', { key: item.id, className: 'nr-item' },
+      const tree = needle ? null : buildLibraryTree(items, folders)
+      const toggle = (path) => setCollapsed({ ...collapsed, [path]: !collapsed[path] })
+
+      const row = (item, depth) => h('div', {
+        key: item.id,
+        className: 'nr-item',
+        draggable: true,
+        onDragStart: (event) => {
+          const payload = `${kind}:${item.id}`
+          event.dataTransfer.setData('text/plain', payload)
+          try { event.dataTransfer.setData('application/x-nightraid', payload) } catch { /* older webviews */ }
+          event.dataTransfer.effectAllowed = 'move'
+        },
+        style: depth ? { marginLeft: depth * 10 } : undefined,
+      },
         h('span', { className: 'nr-dot', style: { background: color } }),
         h('span', {
           className: 'nr-item-name',
@@ -1399,7 +1447,75 @@ window.__ModuleLoader__.load({
         h('span', { className: 'nr-item-actions' },
           h(Btn, { variant: 'ghost', title: '放入画布', onClick: () => onAdd(item) }, '＋'),
           h(Btn, { variant: 'ghost', title: '编辑定义', onClick: () => onEdit(item.id) }, '✎'),
-          h(Btn, { variant: 'ghost', title: '移动到文件夹', onClick: () => onMove(kind, item) }, '📁')))
+          h(Btn, { variant: 'ghost', title: '移动到文件夹', onClick: () => { setMoving(item); setMoveDraft(item.folder || '') } }, '📁')))
+
+      const folderRow = (node, depth) => {
+        const children = [...node.children.values()].sort((a, b) => a.name.localeCompare(b.name))
+        const total = node.items.length + children.reduce((sum, child) => sum + 1, 0)
+        const open = !collapsed[node.path]
+        return h('div', { key: `folder:${node.path}` },
+          h('div', {
+            className: `nr-folder${dropping === node.path ? ' drop' : ''}`,
+            style: { marginLeft: depth * 10 },
+            onClick: () => toggle(node.path),
+            onDragOver: (event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'move' },
+            onDragEnter: (event) => { event.preventDefault(); setDropping(node.path) },
+            onDragLeave: () => setDropping(''),
+            onDrop: (event) => {
+              event.preventDefault()
+              event.stopPropagation()
+              setDropping('')
+              const raw = String((event.dataTransfer.getData('application/x-nightraid') || event.dataTransfer.getData('text/plain')) || '')
+              const [dropKind, dropId] = raw.split(':')
+              if (dropKind === kind && dropId) onMove(kind, dropId, node.path)
+            },
+          },
+            h('span', { className: 'nr-folder-caret' }, open ? '▾' : '▸'),
+            h('span', null, '📁'),
+            h('span', { className: 'nr-folder-name', title: node.path }, node.name),
+            h('span', { className: 'nr-folder-count' }, String(node.items.length)),
+            onDeleteFolder && node.items.length === 0 && children.length === 0
+              ? h('span', {
+                className: 'nr-folder-remove',
+                title: '删除空文件夹',
+                onClick: (event) => { event.stopPropagation(); onDeleteFolder(kind, node.path) },
+              }, '×')
+              : null),
+          open
+            ? h('div', { className: 'nr-folder-body' },
+              children.map((child) => folderRow(child, depth + 1)),
+              node.items.map((item) => row(item, depth + 1)))
+            : null)
+      }
+
+      const rootRow = tree && tree.items.length > 0
+        ? h('div', {
+          className: `nr-folder${dropping === '' ? ' drop' : ''}`,
+          onDragOver: (event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'move' },
+          onDragEnter: (event) => { event.preventDefault(); setDropping('') },
+          onDragLeave: () => setDropping(''),
+          onDrop: (event) => {
+            event.preventDefault()
+            setDropping('')
+            const raw = String((event.dataTransfer.getData('application/x-nightraid') || event.dataTransfer.getData('text/plain')) || '')
+            const [dropKind, dropId] = raw.split(':')
+            if (dropKind === kind && dropId) onMove(kind, dropId, '')
+          },
+        },
+          h('span', { className: 'nr-folder-caret' }, '▾'),
+          h('span', null, '🏠'),
+          h('span', { className: 'nr-folder-name' }, '根目录'),
+          h('span', { className: 'nr-folder-count' }, String(tree.items.length)))
+        : null
+
+      const body = tree
+        ? [
+          rootRow,
+          ...(tree.items.length > 0 && rootRow ? [] : tree.items.map((item) => row(item, 0))),
+          ...[...tree.children.values()].sort((a, b) => a.name.localeCompare(b.name)).map((child) => folderRow(child, 0)),
+        ]
+        : filtered.map((item) => row(item, 0))
+
       return h('div', null,
         h('div', { className: 'nr-sec' }, title),
         items.length > 3
@@ -1407,22 +1523,50 @@ window.__ModuleLoader__.load({
             className: 'nr-search',
             value: query,
             placeholder: '搜索名称 / 目标 / 文件夹',
-            onChange: (e) => setQuery(e.target.value),
+            onChange: (event) => setQuery(event.target.value),
           })
           : null,
-        items.length === 0
+        items.length === 0 && !(folders && folders.length)
           ? h('div', { className: 'nr-empty' }, kind === 'agent' ? '还没有 agent 定义,先新建一个,写清提示词与端口。' : 'team 由多个 agent 组合而成。')
-          : h('div', { className: 'nr-list' },
-            groups.map(([folder, groupItems]) => needle || folder === ''
-              ? groupItems.map(row)
-              : h('div', { key: folder },
-                h('div', { className: 'nr-folder', onClick: () => toggle(folder) },
-                  h('span', null, collapsed[folder] ? '▸' : '▾'),
-                  h('span', null, '📁'),
-                  h('span', { className: 'nr-folder-name', title: folder }, folder),
-                  h('span', { className: 'nr-folder-count' }, String(groupItems.length))),
-                collapsed[folder] ? null : h('div', { className: 'nr-folder-body' }, groupItems.map(row))))),
-      )
+          : h('div', { className: 'nr-list' }, body),
+        moving
+          ? h('div', { style: { display: 'flex', gap: 4, marginTop: 4, alignItems: 'center' } },
+            h('span', { className: 'nr-mini' }, `移动「${moving.name || moving.id}」到:`),
+            h('input', {
+              className: 'nr-search',
+              autoFocus: true,
+              value: moveDraft,
+              placeholder: '留空 = 根目录,多级用 a/b',
+              onChange: (event) => setMoveDraft(event.target.value),
+              onKeyDown: (event) => {
+                if (event.key === 'Escape') { setMoving(null); return }
+                if (event.key !== 'Enter') return
+                onMove(kind, moving.id, moveDraft.trim())
+                setMoving(null)
+              },
+            }),
+            h(Btn, { variant: 'ghost', onClick: () => { onMove(kind, moving.id, moveDraft.trim()); setMoving(null) } }, '确定'),
+            h(Btn, { variant: 'ghost', onClick: () => setMoving(null) }, '取消'))
+          : null,
+        h('div', { style: { display: 'flex', gap: 4, marginTop: 4 } },
+          h(Btn, { variant: 'ghost', onClick: () => setCreating(!creating) }, creating ? '取消' : '＋ 文件夹'),
+          creating
+            ? h('input', {
+              className: 'nr-search',
+              autoFocus: true,
+              value: draft,
+              placeholder: '文件夹名,多级用 a/b',
+              onChange: (event) => setDraft(event.target.value),
+              onKeyDown: (event) => {
+                if (event.key !== 'Enter') return
+                const value = draft.trim()
+                if (!value) return
+                onCreateFolder(kind, value)
+                setDraft('')
+                setCreating(false)
+              },
+            })
+            : null))
     }
 
     function Palette(props) {
@@ -1454,10 +1598,13 @@ window.__ModuleLoader__.load({
           kind: 'agent',
           color: NODE_META.agent.color,
           items: catalog.agents,
+          folders: (catalog.folders || []).filter((folder) => folder.kind === 'agent'),
           describe: (agent) => agent.goal || agent.id,
           onAdd: (agent) => add('agent', { ref: agent.id, name: agent.name }),
           onEdit: props.onEditAgent,
           onMove: props.onMove,
+          onCreateFolder: props.onCreateFolder,
+          onDeleteFolder: props.onDeleteFolder,
         }),
         h('div', { style: { marginTop: 6 } }, h(Btn, { variant: 'ghost', onClick: props.onNewAgent }, '+ 新建 Agent')),
         h(LibrarySection, {
@@ -1465,10 +1612,13 @@ window.__ModuleLoader__.load({
           kind: 'team',
           color: NODE_META.team.color,
           items: catalog.teams,
+          folders: (catalog.folders || []).filter((folder) => folder.kind === 'team'),
           describe: (team) => PATTERN_LABEL[team.pattern] || team.pattern,
           onAdd: (team) => add('team', { ref: team.id, name: team.name }),
           onEdit: props.onEditTeam,
           onMove: props.onMove,
+          onCreateFolder: props.onCreateFolder,
+          onDeleteFolder: props.onDeleteFolder,
         }),
         h('div', { style: { marginTop: 6 } }, h(Btn, { variant: 'ghost', onClick: props.onNewTeam }, '+ 新建 Team')),
         h('div', { style: { marginTop: 'auto' } },

@@ -5,7 +5,7 @@
  * behavior change here reaches both, and a failure is one message, not two
  * implementations that disagree.
  */
-import { createId, normalizeAgent, normalizeTeam, normalizeWorkflow, slugify } from './model.js'
+import { createId, normalizeAgent, normalizeTeam, normalizeWorkflow, normalizeFolder, slugify } from './model.js'
 import { validateWorkflow } from './graph.js'
 import { createExample, listExamples } from './examples.js'
 
@@ -18,10 +18,35 @@ export function createOperations({ store, engine }) {
     return collection
   }
 
+  /** Explicit folder records so an empty folder can exist before anything moves in. */
+  function listFolders(kind) {
+    const all = store.list('folders')
+    return kind ? all.filter((folder) => folder.kind === kind) : all
+  }
+
+  function folderId(kind, path) {
+    return `${kind}-${String(path).replace(/[^A-Za-z0-9\u4e00-\u9fa5]+/g, '-')}`.slice(0, 100)
+  }
+
+  function createFolder(kind, path) {
+    const name = normalizeFolder(path)
+    if (!name) throw fail('文件夹名不能为空', 400)
+    const record = { id: folderId(kind, name), kind, path: name, createdAt: Date.now() }
+    return store.save('folders', record)
+  }
+
+  function removeFolder(kind, path) {
+    const name = normalizeFolder(path)
+    const id = folderId(kind, name)
+    store.remove('folders', id)
+    return { ok: true }
+  }
+
   function state() {
     return {
       agents: store.list('agents'),
       teams: store.list('teams'),
+      folders: store.list('folders'),
       workflows: store.list('workflows'),
       runs: engine.listRuns(20),
       defaults: engine.defaultSelection(),
@@ -216,6 +241,9 @@ export function createOperations({ store, engine }) {
     runStatus,
     catalog,
     moveItem,
+    listFolders,
+    createFolder,
+    removeFolder,
     examples: listExamples,
     createExample: (id) => createExample(api, { dataDir: store.root }, id),
     listRuns: engine.listRuns,
