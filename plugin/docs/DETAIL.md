@@ -35,6 +35,8 @@ A ComfyUI-style canvas for authoring and running agent, team, and workflow graph
 | 输出落盘:把结论写成文件 | 输出目录、落盘 |
 
 生成是幂等的:重复点同一个示例会复用已建好的 agent / team / workflow,不会堆重复定义。
+示例创建的 agent / team 默认放在 **「演示」文件夹** 里(已存在的会顺手归档过去,除非你自己移动过);
+在定义库里可以继续把它们拖到别的文件夹。
 agent 也能通过工具调用(`action=examples` / `action=create_example`)。
 
 ## 三类定义

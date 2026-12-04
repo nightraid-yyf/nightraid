@@ -14,16 +14,32 @@ function uid(prefix) {
 
 const PORT = (name, type = 'text', extra = {}) => ({ name, type, description: '', ...extra })
 
+const DEMO_FOLDER = '演示'
+
+/** Keep the demo folder listed even before the first definition lands in it. */
+function ensureFolder(ops, kind) {
+  try {
+    ops.createFolder(kind, DEMO_FOLDER)
+  } catch {
+    // Already there: the record id is stable, so saving twice is harmless.
+  }
+}
+
 async function ensureAgent(ops, name, doc) {
   const existing = ops.list('agent').find((agent) => agent.name === name)
-  if (existing) return existing
-  return ops.save('agent', { ...doc, name }, { mode: 'create' })
+  if (existing) {
+    // Demo definitions default into the demo folder until the user files them.
+    return existing.folder ? existing : ops.moveItem('agent', existing.id, DEMO_FOLDER)
+  }
+  return ops.save('agent', { ...doc, name, folder: DEMO_FOLDER }, { mode: 'create' })
 }
 
 async function ensureTeam(ops, name, doc) {
   const existing = ops.list('team').find((team) => team.name === name)
-  if (existing) return existing
-  return ops.save('team', { ...doc, name }, { mode: 'create' })
+  if (existing) {
+    return existing.folder ? existing : ops.moveItem('team', existing.id, DEMO_FOLDER)
+  }
+  return ops.save('team', { ...doc, name, folder: DEMO_FOLDER }, { mode: 'create' })
 }
 
 async function ensureWorkflow(ops, doc) {
@@ -393,6 +409,7 @@ const EXAMPLES = [
       })
       let team = ops.list('team').find((item) => item.workflowId === inner.id)
       if (!team) team = ops.teamFromWorkflow(inner.id, { name: '摘要子流程 · Team' })
+      if (!team.folder) team = ops.moveItem('team', team.id, DEMO_FOLDER)
 
       const input = { id: uid('input'), type: 'input', name: '输入', position: { x: 40, y: 180 }, fields: [PORT('topic', 'text', { required: true })] }
       const teamNode = { id: uid('team'), type: 'team', name: '摘要子流程', position: { x: 380, y: 180 }, ref: team.id, overrides: { goal: '' } }
@@ -522,6 +539,8 @@ export function listExamples() {
 export async function createExample(ops, context, id) {
   const example = EXAMPLES.find((item) => item.id === id)
   if (!example) throw new Error(`未知示例: ${id}`)
+  ensureFolder(ops, 'agent')
+  ensureFolder(ops, 'team')
   const workflow = await example.build(ops, context || {})
   return {
     example: { id: example.id, name: example.name },
