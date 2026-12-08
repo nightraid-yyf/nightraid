@@ -1007,6 +1007,11 @@ export function createEngine({ store, settings, ctx }) {
     const systemPrompt = override.systemPrompt || agent.systemPrompt
     const system = buildSystemPrompt({ ...agent, systemPrompt }, goal, override.outputFormat || agent.outputFormat, extra && extra.channels)
     const user = buildUserPrompt(run.id, inputs, extra)
+    const mode = (extra && extra.forceMode) || override.mode || agent.mode || 'agent'
+    if (mode !== 'model') {
+      const nativeTurn = await runNativeTurn(agent, node, `${system}\n\n${user}`, run, signal)
+      if (nativeTurn) return nativeTurn
+    }
     const route = resolveModel(agent.model)
     const role = (extra && extra.role) || 'agent'
     const result = await callModel({
@@ -1028,6 +1033,7 @@ export function createEngine({ store, settings, ctx }) {
 
   async function runTeamCall(team, node, inputs, run, signal, extra) {
     const relayed = (extra && extra.messages) || []
+    const forceMode = team.mode === 'model' ? 'model' : undefined
     const members = (team.members || [])
       .map((id) => resolveAgent(id))
       .filter((agent) => Boolean(agent))
@@ -1059,6 +1065,7 @@ export function createEngine({ store, settings, ctx }) {
           prior: prior.map((entry) => ({ name: entry.name, text: entry.text })),
           role: 'member',
           messages: relayed,
+          ...(forceMode ? { forceMode } : {}),
         }))
         if (res.session) res.session.order = index + 1
         membersResult.members.push({ agent: member.id, name: member.name, text: res.text })
@@ -1088,6 +1095,7 @@ export function createEngine({ store, settings, ctx }) {
             plan: plan.text,
             role: 'member',
             messages: relayed,
+          ...(forceMode ? { forceMode } : {}),
           }))
           return { agent: member.id, name: member.name, text: res.text }
         }),
@@ -1113,6 +1121,7 @@ export function createEngine({ store, settings, ctx }) {
               previous,
               role: 'debate',
               messages: relayed,
+          ...(forceMode ? { forceMode } : {}),
             }))
             if (res.session) res.session.round = round
             return { agent: member.id, name: member.name, text: res.text }
@@ -1126,6 +1135,7 @@ export function createEngine({ store, settings, ctx }) {
           previous,
           role: 'synthesis',
           messages: relayed,
+          ...(forceMode ? { forceMode } : {}),
         }))
         if (synthesis.session) synthesis.session.round = round
         previous = synthesis.text
@@ -1166,6 +1176,122 @@ export function createEngine({ store, settings, ctx }) {
       reasoningEffort: (override && override.reasoningEffort) || base.reasoningEffort || undefined,
       temperature: override && override.temperature !== null && override.temperature !== undefined ? override.temperature : undefined,
       maxTokens: override && override.maxTokens ? override.maxTokens : undefined,
+    }
+  }
+
+  /** Native DSH runtime, or null when the services are unavailable. */
+  function nativeRuntime() {
+    const agents = ctx.get('agents')
+    const sessions = ctx.get('sessions')
+    if (!agents || !sessions) return null
+    return { agents, sessions, presets: ctx.get('permissionPresets') }
+  }
+
+  /** The permission catalog, for the UI (empty when unavailable). */
+  function permissionCatalog() {
+    const presets = ctx.get('permissionPresets')
+    if (!presets || typeof presets.catalog !== 'function') return { options: [], defaultPreset: '' }
+    try {
+      const catalog = presets.catalog()
+      return { options: catalog.options || [], defaultPreset: catalog.defaultPreset || '' }
+    } catch {
+      return { options: [], defaultPreset: '' }
+    }
+  }
+
+  /**
+   * Run one node as a real DSH agent: its own session, tools, and permission
+   * preset. Returns the final assistant text, or null to fall back to a plain
+   * model call when native services are unavailable.
+   */
+  async function runNativeTurn(agent, node, prompt, run, signal) {
+    const native = nativeRuntime()
+    if (!native) return null
+    const route = resolveModel(agent.model)
+    const startedAt = Date.now()
+    let handle
+    try {
+      handle = await native.agents.create({
+        sessionId: createId('session'),
+        meta: { origin: 'subagent', delegationDepth: 1 },
+        agentOptions: {
+          provider: route.provider,
+          model: route.model,
+          ...(route.reasoningEffort ? { reasoningEffort: route.reasoningEffort } : {}),
+        },
+      })
+    } catch (error) {
+      pushLog(run, node.id, 'warn', `原生 agent 启动失败,退回模型直调: ${error.message}`)
+      return null
+    }
+    const session = native.sessions.get(handle.agent.id)
+    try {
+      const preset = (node && node.permission) || (node && node.overrides && node.overrides.permission) || ''
+      if (preset && native.presets && session) {
+        try {
+          native.presets.set(session, preset)
+        } catch (error) {
+          pushLog(run, node.id, 'warn', `权限预设「${preset}」不可用: ${error.message}`)
+        }
+      }
+      if (signal && signal.aborted) throw new Error('运行被取消')
+      handle.agent.send({
+        role: 'user',
+        id: createId('msg'),
+        content: [{ type: 'text', text: prompt }],
+        source: { kind: 'user' },
+      }, 'next-turn', true)
+      let timer = null
+      const abort = () => {
+        try { handle.agent.interrupt() } catch { /* ignore */ }
+      }
+      timer = setTimeout(abort, settings.callTimeoutMs)
+      if (signal) signal.addEventListener('abort', abort, { once: true })
+      try {
+        await handle.agent.whenIdle()
+      } finally {
+        clearTimeout(timer)
+        if (signal) signal.removeEventListener('abort', abort)
+      }
+      const events = session ? session.ownEvents() : []
+      const turnEnd = [...events].reverse().find((event) => event.type === 'turn/end')
+      if (turnEnd && turnEnd.data.reason && turnEnd.data.reason.kind === 'error') {
+        const failure = turnEnd.data.reason.error || {}
+        throw new Error(`原生 agent 失败: ${failure.message || failure.code || 'unknown'}`)
+      }
+      const messages = session ? session.deriveMessages() : []
+      const last = [...messages].reverse().find((message) => message.role === 'assistant')
+      const text = last
+        ? last.content.filter((block) => block && block.type === 'text').map((block) => block.text).join('\n').trim()
+        : ''
+      if (!text) throw new Error('原生 agent 没有输出文本')
+      const usage = events.reduce((total, event) => {
+        if (event.type !== 'assistant/message' || !event.data.usage) return total
+        return {
+          inputTokens: total.inputTokens + Number(event.data.usage.inputTokens || 0),
+          outputTokens: total.outputTokens + Number(event.data.usage.outputTokens || 0),
+        }
+      }, { inputTokens: 0, outputTokens: 0 })
+      return {
+        text,
+        usage,
+        session: {
+          label: agent.name || agent.id,
+          role: 'agent',
+          provider: route.provider,
+          model: route.model,
+          system: clipText(prompt, 8000),
+          user: clipText(prompt, 12000),
+          assistant: clipText(text, 12000),
+          sessionId: handle.agent.id,
+          native: true,
+          usage,
+          startedAt,
+          endedAt: Date.now(),
+        },
+      }
+    } finally {
+      try { await handle.dispose() } catch { /* ignore */ }
     }
   }
 
@@ -1646,6 +1772,7 @@ export function createEngine({ store, settings, ctx }) {
     resolveAgent,
     resolveTeam,
     resolveTool,
+    permissionCatalog,
   }
 }
 

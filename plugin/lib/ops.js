@@ -51,6 +51,7 @@ export function createOperations({ store, engine }) {
       workflows: store.list('workflows'),
       runs: engine.listRuns(20),
       defaults: engine.defaultSelection(),
+      presets: engine.permissionCatalog(),
       dataDir: store.root,
       warnings: store.warnings.slice(-20),
     }

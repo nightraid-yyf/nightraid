@@ -31,8 +31,11 @@ async function call(method, path, body) {
 }
 
 async function create(kind, doc) {
+  // Model mode keeps the graph assertions fast and side-effect free; the
+  // native-agent path has its own smoke test below.
+  const body = kind === 'agent' ? { mode: 'model', ...doc } : doc
   const collection = kind + 's'
-  const saved = await call('POST', `/${collection}`, doc)
+  const saved = await call('POST', `/${collection}`, body)
   created[collection].push(saved.id)
   return saved
 }
@@ -790,6 +793,38 @@ async function main() {
     String((toolState.nodes.t1.outputs || {}).text || '').includes('tool:hello'),
     JSON.stringify((toolState.nodes.t1.outputs || {}).text))
   fs.rmSync(toolDir, { recursive: true, force: true })
+
+  // ---- R. native agent execution
+  const nativeAgent = await call('POST', '/agents', {
+    name: `原生节点-${suffix}`,
+    mode: 'agent',
+    goal: '用一句话回答:你正在以 DSH agent 的身份运行吗?',
+    systemPrompt: '只输出一句话。',
+    inputs: [{ name: 'text', type: 'text', required: false }],
+    outputs: [{ name: 'text', type: 'text' }],
+  })
+  created.agents.push(nativeAgent.id)
+  const nativeFlow = await create('workflow', {
+    id: `test-native-${suffix}`,
+    name: `原生节点 ${suffix}`,
+    nodes: [
+      { id: 'in1', type: 'input', name: '输入', position: { x: 0, y: 0 }, fields: [{ name: 'text', type: 'text', required: false }] },
+      { id: 'a1', type: 'agent', name: '原生', position: { x: 320, y: 0 }, ref: nativeAgent.id, overrides: { goal: '', systemPrompt: '', outputFormat: '' } },
+    ],
+    edges: [{ id: 'e1', from: { node: 'in1', port: 'text' }, to: { node: 'a1', port: 'text' } }],
+  })
+  const nativeRun = await call('POST', `/workflows/${encodeURIComponent(nativeFlow.id)}/run`, { inputs: { text: 'ping' } })
+  let nativeState = nativeRun
+  for (let i = 0; i < 180 && nativeState.status === 'running'; i += 1) {
+    await delay(1000)
+    nativeState = await call('GET', `/runs/${encodeURIComponent(nativeRun.id)}`)
+  }
+  const nativeNode = nativeState.nodes.a1 || {}
+  check('native node run succeeds', nativeState.status === 'succeeded', nativeState.status + ' ' + (nativeNode.error || ''))
+  check('native node records a DSH session id',
+    Boolean(nativeNode.sessions && nativeNode.sessions[0] && nativeNode.sessions[0].sessionId),
+    JSON.stringify((nativeNode.sessions || [])[0] && (nativeNode.sessions[0].sessionId || '')))
+  check('native node marks itself native', Boolean(nativeNode.sessions && nativeNode.sessions[0] && nativeNode.sessions[0].native))
 
   // ---- M. message channels between nodes
   const relayer = await create('agent', {

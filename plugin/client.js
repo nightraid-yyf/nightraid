@@ -1256,6 +1256,7 @@ window.__ModuleLoader__.load({
               })
             },
             onOpenSubRun: (runId) => setSubRunView(runId),
+            presets: (catalog && catalog.presets) || { options: [] },
             onRenameWorkflow: (name) => mutate((draft) => { draft.name = name; return draft }),
             onSetDescription: (description) => mutate((draft) => { draft.description = description; return draft }),
             onRun: openRunDialog,
@@ -2249,6 +2250,16 @@ window.__ModuleLoader__.load({
               })),
             h(Btn, { onClick: props.onOpenDefinition, disabled: !node.ref },
               node.type === 'tool' ? '编辑工具(路径 / 端口)' : '编辑定义(提示词 / 端口)'),
+            node.type === 'agent' || node.type === 'team'
+              ? h(Field, { label: '节点权限(默认跟随设置)' },
+                h(Select, {
+                  value: node.permission || '',
+                  options: [{ value: '', label: '跟随设置默认' }].concat(
+                    ((props.presets && props.presets.options) || []).map((option) => ({ value: option.value, label: option.name })),
+                  ),
+                  onChange: (e) => props.onUpdate({ permission: e.target.value }),
+                }))
+              : null,
             node.type !== 'tool'
               ? h(React.Fragment, null,
                 h(Field, { label: '节点级 goal 覆盖(留空则用定义)' },
@@ -3127,7 +3138,16 @@ window.__ModuleLoader__.load({
         h(Field, { label: '提示词 systemPrompt' }, h(TextArea, { value: draft.systemPrompt, style: { minHeight: 120 }, placeholder: '角色、纪律、输出风格', onChange: (e) => setDraft({ ...draft, systemPrompt: e.target.value }) })),
         h(Field, { label: '补充执行要求(可选)' }, h(TextArea, { value: draft.instructions || '', onChange: (e) => setDraft({ ...draft, instructions: e.target.value }) })),
         h('div', { className: 'nr-grid3' },
-          h(Field, { label: '输出格式' },
+          h(Field, { label: '执行方式' },
+          h(Select, {
+            value: draft.mode || 'agent',
+            options: [
+              { value: 'agent', label: '原生 agent(工具 / 会话 / 权限)' },
+              { value: 'model', label: '纯模型调用(快,无工具)' },
+            ],
+            onChange: (e) => setDraft({ ...draft, mode: e.target.value }),
+          })),
+        h(Field, { label: '输出格式' },
             h(Select, {
               value: draft.outputFormat || 'text',
               options: [{ value: 'text', label: '文本' }, { value: 'json', label: 'JSON' }],

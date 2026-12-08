@@ -10,6 +10,7 @@ export const OUTPUT_PORT_TYPES = ['text', 'json', 'number', 'list', 'any']
 export const NODE_TYPES = ['input', 'agent', 'team', 'tool', 'condition', 'output']
 export const TEAM_PATTERNS = ['sequential', 'parallel', 'supervisor', 'debate']
 export const OUTPUT_FORMATS = ['text', 'json']
+export const RUN_MODES = ['agent', 'model']
 export const CONDITION_KINDS = ['always', 'contains', 'not-contains', 'equals', 'not-equals', 'regex', 'json-path', 'number']
 export const JSON_OPS = ['exists', 'eq', 'neq', 'gt', 'gte', 'lt', 'lte']
 export const NUMBER_OPS = ['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'between']
@@ -58,6 +59,7 @@ export function emptyAgent(patch = {}) {
     inputs: [{ name: 'text', type: 'text', description: '上游输入', required: false }],
     outputs: [{ name: 'text', type: 'text', description: '模型输出' }],
     outputFormat: 'text',
+    mode: 'agent',
     model: { provider: null, model: null, reasoningEffort: null, temperature: null, maxTokens: null },
     createdAt: 0,
     updatedAt: 0,
@@ -119,6 +121,7 @@ export function normalizeAgent(input, previous) {
     inputs: normalizePorts(src.inputs ?? base.inputs, 'inputs', errors, { allowEmpty: true }),
     outputs: normalizePorts(src.outputs ?? base.outputs, 'outputs', errors, { allowEmpty: false, types: OUTPUT_PORT_TYPES }),
     outputFormat: OUTPUT_FORMATS.includes(src.outputFormat) ? src.outputFormat : (base.outputFormat || 'text'),
+    mode: RUN_MODES.includes(src.mode) ? src.mode : (base.mode || 'agent'),
     model: normalizeModel(src.model ?? base.model, errors),
     createdAt: num(base.createdAt, 0),
     updatedAt: now(),
@@ -170,6 +173,7 @@ export function normalizeTeam(input, previous) {
     lead: str(src.lead, base.lead).trim(),
     rounds: clampInt(src.rounds ?? base.rounds, 1, 6, 1),
     synthesis: ['lead', 'concat', 'merge-json'].includes(src.synthesis) ? src.synthesis : (base.synthesis || 'lead'),
+    mode: RUN_MODES.includes(src.mode) ? src.mode : (base.mode || 'agent'),
     workflowId: cleanId(src.workflowId ?? base.workflowId),
     inputs: normalizePorts(src.inputs ?? base.inputs, 'inputs', errors, { allowEmpty: true }),
     outputs: normalizePorts(src.outputs ?? base.outputs, 'outputs', errors, { allowEmpty: false, types: OUTPUT_PORT_TYPES }),
@@ -302,9 +306,11 @@ export function normalizeNode(raw, errors) {
     }
   } else if (type === 'tool') {
     node.ref = str(src.ref, '').trim()
+    node.permission = str(src.permission, '').trim()
   } else if (type === 'agent' || type === 'team') {
     node.ref = str(src.ref, '').trim()
     const overrides = isObject(src.overrides) ? src.overrides : {}
+    node.permission = str(src.permission, '').trim()
     node.overrides = {
       goal: str(overrides.goal, ''),
       systemPrompt: str(overrides.systemPrompt, ''),
