@@ -21,6 +21,13 @@ export function apply(ctx, config) {
   const store = createStore({ dataDir: settings.dataDir })
   const engine = createEngine({ store, settings, ctx })
   const ops = createOperations({ store, engine })
+  // Agent sandbox runs delete their own definitions; this clears any left by
+  // a crash between create and cleanup.
+  try {
+    ops.sweepTransient()
+  } catch {
+    // best effort
+  }
   const armed = createArmedStore()
 
   ctx.effect(() => registerApi(ctx, { ops, settings, armed }), 'nightraid-api')

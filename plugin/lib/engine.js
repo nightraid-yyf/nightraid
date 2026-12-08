@@ -164,6 +164,13 @@ export function createEngine({ store, settings, ctx }) {
     return snapshot(stored)
   }
 
+  /** Forget one run completely: memory, controller and stored record. */
+  function dropRun(id) {
+    active.delete(id)
+    controllers.delete(id)
+    store.dropRun(id)
+  }
+
   function listRuns(limit) {
     const live = Array.from(active.values()).map(snapshot).map(trimRun)
     const stored = store.listRuns(limit).map(trimRun)
@@ -1764,6 +1771,7 @@ export function createEngine({ store, settings, ctx }) {
     startRun,
     getRun,
     listRuns,
+    dropRun,
     cancelRun,
     providers,
     models,

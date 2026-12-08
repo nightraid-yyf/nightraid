@@ -44,11 +44,11 @@ export function createOperations({ store, engine }) {
 
   function state() {
     return {
-      agents: store.list('agents'),
-      teams: store.list('teams'),
-      tools: store.list('tools'),
+      agents: store.list('agents').filter((item) => !item.transient),
+      teams: store.list('teams').filter((item) => !item.transient),
+      tools: store.list('tools').filter((item) => !item.transient),
       folders: store.list('folders'),
-      workflows: store.list('workflows'),
+      workflows: store.list('workflows').filter((item) => !item.transient),
       runs: engine.listRuns(20),
       defaults: engine.defaultSelection(),
       presets: engine.permissionCatalog(),
@@ -58,7 +58,7 @@ export function createOperations({ store, engine }) {
   }
 
   function list(kind) {
-    return store.list(collectionOf(kind))
+    return store.list(collectionOf(kind)).filter((item) => !item.transient)
   }
 
   function get(kind, id) {
@@ -226,6 +226,108 @@ export function createOperations({ store, engine }) {
     return run
   }
 
+  function waitForSettle(runId, timeoutMs) {
+    const limit = Math.min(900000, Math.max(1000, Number(timeoutMs) || 180000))
+    const deadline = Date.now() + limit
+    return new Promise((resolve) => {
+      const tick = () => {
+        let run = null
+        try {
+          run = engine.getRun(runId)
+        } catch {
+          resolve(null)
+          return
+        }
+        if (!run || run.status !== 'running') {
+          resolve(run)
+          return
+        }
+        if (Date.now() > deadline) {
+          resolve(run)
+          return
+        }
+        setTimeout(tick, 500)
+      }
+      tick()
+    })
+  }
+
+  /**
+   * Ephemeral run for agents: inline definitions are stored under a temporary
+   * marker, the graph runs, then every definition and the run record are
+   * deleted so a human's library and canvas stay untouched.
+   */
+  async function sandboxRun(input) {
+    const source = input && typeof input === 'object' ? input : {}
+    const token = `tmp${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+    const created = { agents: [], teams: [], workflows: [] }
+    const agentIds = new Map()
+    const teamIds = new Map()
+    const resolveRef = (value, map) => {
+      if (value === undefined || value === null || value === '') return ''
+      const key = String(value)
+      return map.get(key) || key
+    }
+    let runId = ''
+    let settled = null
+    try {
+      for (const [index, doc] of (source.agents || []).entries()) {
+        const id = `${token}-a${index}`
+        agentIds.set(String(doc.key || doc.id || doc.name || `a${index}`), id)
+        created.agents.push(save('agent', { ...doc, id, transient: token }, { mode: 'create' }))
+      }
+      for (const [index, doc] of (source.teams || []).entries()) {
+        const id = `${token}-t${index}`
+        teamIds.set(String(doc.key || doc.id || doc.name || `t${index}`), id)
+        const members = (doc.members || []).map((member) => resolveRef(member, agentIds)).filter(Boolean)
+        const lead = doc.lead ? resolveRef(doc.lead, agentIds) : ''
+        created.teams.push(save('team', { ...doc, id, members, lead, transient: token }, { mode: 'create' }))
+      }
+      const workflowDoc = { ...(source.workflow || {}) }
+      if (!Array.isArray(workflowDoc.nodes) || workflowDoc.nodes.length === 0) {
+        throw fail('sandbox 需要一个 workflow,并包含 nodes', 400)
+      }
+      workflowDoc.id = `${token}-w`
+      workflowDoc.name = workflowDoc.name || `临时流程 ${token}`
+      workflowDoc.nodes = workflowDoc.nodes.map((node) => {
+        if (!node || !node.ref) return node
+        if (node.type === 'agent') return { ...node, ref: resolveRef(node.ref, agentIds) }
+        if (node.type === 'team') return { ...node, ref: resolveRef(node.ref, teamIds) }
+        return node
+      })
+      const workflow = save('workflow', { ...workflowDoc, transient: token }, { mode: 'create' })
+      created.workflows.push(workflow)
+      const run = engine.startRun({ workflowId: workflow.id, inputs: source.inputs || {}, title: workflowDoc.name })
+      runId = run.id
+      settled = await waitForSettle(runId, source.timeoutMs)
+      return { token, runId, run: settled, keepRun: Boolean(source.keepRun) }
+    } finally {
+      for (const agent of created.agents) store.remove('agents', agent.id)
+      for (const team of created.teams) store.remove('teams', team.id)
+      for (const workflow of created.workflows) store.remove('workflows', workflow.id)
+      if (runId && !(source.keepRun)) {
+        try {
+          engine.dropRun(runId)
+        } catch {
+          // best effort
+        }
+      }
+    }
+  }
+
+  /** Drop leftovers from a crashed sandbox run (called at startup). */
+  function sweepTransient() {
+    let removed = 0
+    for (const collection of ['agents', 'teams', 'workflows', 'tools']) {
+      for (const item of store.list(collection)) {
+        if (!item.transient) continue
+        store.remove(collection, item.id)
+        removed += 1
+      }
+    }
+    return removed
+  }
+
   async function catalog(provider) {
     const providers = await engine.providers()
     const models = provider ? await engine.models(provider) : []
@@ -244,6 +346,9 @@ export function createOperations({ store, engine }) {
     run,
     runStatus,
     catalog,
+    sandboxRun,
+    sweepTransient,
+    waitForSettle,
     moveItem,
     listFolders,
     createFolder,

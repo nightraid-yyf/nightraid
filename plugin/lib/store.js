@@ -68,6 +68,14 @@ export function createStore({ dataDir }) {
     return value
   }
 
+  /** Remove one run without leaving a throttled writer behind. */
+  function dropRun(id) {
+    const timer = runTimers.get(id)
+    if (timer) clearTimeout(timer)
+    runTimers.delete(id)
+    return remove('runs', id)
+  }
+
   function remove(kind, id) {
     const file = fileOf(kind, id)
     try {
@@ -134,6 +142,7 @@ export function createStore({ dataDir }) {
     get,
     save,
     remove,
+    dropRun,
     saveRun,
     flushRun,
     listRuns,

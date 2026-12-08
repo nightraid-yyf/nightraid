@@ -826,6 +826,36 @@ async function main() {
     JSON.stringify((nativeNode.sessions || [])[0] && (nativeNode.sessions[0].sessionId || '')))
   check('native node marks itself native', Boolean(nativeNode.sessions && nativeNode.sessions[0] && nativeNode.sessions[0].native))
 
+  // ---- S. ephemeral sandbox runs
+  const beforeSandbox = await call('GET', '/state')
+  const beforeRuns = await call('GET', '/runs')
+  const sandbox = await call('POST', '/sandbox/run', {
+    agents: [{ key: 'probe', name: `沙盒探针-${suffix}`, mode: 'model', goal: '只输出 OK', inputs: [{ name: 'text', type: 'text' }], outputs: [{ name: 'text', type: 'text' }] }],
+    workflow: {
+      name: `沙盒流程-${suffix}`,
+      nodes: [
+        { id: 'in1', type: 'input', name: '输入', position: { x: 0, y: 0 }, fields: [{ name: 'text', type: 'text', required: false }] },
+        { id: 'c1', type: 'condition', name: '含 OK?', position: { x: 300, y: 0 }, test: { kind: 'contains', value: 'OK' } },
+        { id: 'out1', type: 'output', name: '结果', position: { x: 600, y: 0 }, fields: [{ name: 'text', type: 'text' }] },
+      ],
+      edges: [
+        { id: 'e1', from: { node: 'in1', port: 'text' }, to: { node: 'c1', port: 'in' } },
+        { id: 'e2', from: { node: 'c1', port: 'pass' }, to: { node: 'out1', port: 'text' } },
+      ],
+    },
+    inputs: { text: 'OK-123' },
+  })
+  check('sandbox run succeeds', sandbox.status === 'succeeded', sandbox.status)
+  check('sandbox output is produced', String((sandbox.outputs || {}).text || '').includes('OK-123'))
+  const afterSandbox = await call('GET', '/state')
+  const afterRuns = await call('GET', '/runs')
+  check('sandbox leaves no definitions behind',
+    afterSandbox.agents.length === beforeSandbox.agents.length
+      && afterSandbox.workflows.length === beforeSandbox.workflows.length,
+    `agents ${beforeSandbox.agents.length}->${afterSandbox.agents.length}, workflows ${beforeSandbox.workflows.length}->${afterSandbox.workflows.length}`)
+  check('sandbox leaves no run record behind', afterRuns.runs.length === beforeRuns.runs.length,
+    `${beforeRuns.runs.length} -> ${afterRuns.runs.length}`)
+
   // ---- M. message channels between nodes
   const relayer = await create('agent', {
     name: `情报员-${suffix}`,

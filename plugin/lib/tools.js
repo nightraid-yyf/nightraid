@@ -16,13 +16,15 @@ export function registerTools(ctx, { ops }) {
       'Edges may carry a declarative condition (contains/equals/regex/json-path), so a branch only runs when its data matches. ' +
       'Use action=list or get to inspect, create/update to save, run to execute a saved workflow, and status to read a run. ' +
       'action=export_team packages a workflow as a reusable team node. ' +
-      'Workflow edges may be data edges (with conditions) or interaction edges that gather agents into a voting council.',
+      'Workflow edges may be data edges (with conditions) or interaction edges that gather agents into a voting council. ' +
+  'For experiments use action=sandbox: pass agents/teams/workflow inline, it runs once and deletes everything afterwards, ' +
+  'so it never leaves nodes or flows in the human library.',
     parameters: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
-          enum: ['state', 'list', 'get', 'create', 'update', 'delete', 'duplicate', 'validate', 'run', 'status', 'cancel', 'models', 'export_team', 'examples', 'create_example'],
+          enum: ['state', 'list', 'get', 'create', 'update', 'delete', 'duplicate', 'validate', 'run', 'status', 'cancel', 'models', 'export_team', 'examples', 'create_example', 'sandbox'],
           description: 'Operation to perform.',
         },
         kind: {
@@ -111,6 +113,18 @@ export function registerTools(ctx, { ops }) {
         const run = ops.run(requireId(args), args.inputs || {})
         if (args.wait === false) return summarizeRun(run)
         return summarizeRun(await waitForRun(run.id, args.timeoutMs, exec && exec.signal))
+      }
+      case 'sandbox': {
+        const result = await ops.sandboxRun({
+          agents: Array.isArray(args.agents) ? args.agents : [],
+          teams: Array.isArray(args.teams) ? args.teams : [],
+          workflow: args.workflow || {},
+          inputs: args.inputs || {},
+          keepRun: args.keepRun === true,
+          timeoutMs: args.timeoutMs,
+        })
+        const summary = result.run ? summarizeRun(result.run) : { status: 'unknown' }
+        return { ephemeral: true, deleted: !result.keepRun, ...summary }
       }
       case 'status':
         return summarizeRun(ops.runStatus(requireId(args)))

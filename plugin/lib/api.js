@@ -154,7 +154,27 @@ export function registerApi(ctx, { ops, settings, armed }) {
       if (!id) throw httpError(400, '缺少 id')
       return { status: 200, body: await ops.moveItem(kind, id, folder) }
     }
-    if (segments[0] === 'listing' && method === 'GET') {
+    if (segments[0] === 'sandbox' && segments[1] === 'run' && method === 'POST') {
+      const result = await ops.sandboxRun(body || {})
+      const run = result.run || null
+      return {
+        status: 200,
+        body: {
+          ephemeral: true,
+          deleted: !result.keepRun,
+          status: run ? run.status : 'unknown',
+          outputs: run ? run.outputs : {},
+          nodes: run
+            ? Object.fromEntries(Object.entries(run.nodes || {}).map(([id, node]) => [id, {
+              name: node.name,
+              status: node.status,
+              error: node.error || null,
+            }]))
+            : {},
+        },
+      }
+    }
+        if (segments[0] === 'listing' && method === 'GET') {
       return { status: 200, body: await inspectDirectory(search.get('path') || '') }
     }
     if (segments[0] === 'runs') {
